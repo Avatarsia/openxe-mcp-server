@@ -154,7 +154,60 @@ const RevenueReportInput = z.object({
     .boolean()
     .optional()
     .describe("Include margin calculation (preis vs einkaufspreis on positions)"),
+  expandDummy: z
+    .boolean()
+    .optional()
+    .default(true)
+    .describe(
+      "Bei groupBy='artikel': Dummy-Artikelpositionen (z.B. 100000) automatisch nach Positions-Bezeichnung aufschluesseln statt alles unter einer Dummy-Nummer zu summieren (Standard: true)"
+    ),
+  dummyArticles: z
+    .array(z.string())
+    .optional()
+    .describe("Artikelnummern die als Dummy aufgeschluesselt werden sollen (Standard: OPENXE_DUMMY_ARTICLES oder ['100000'])"),
 });
+
+const DummyArticlesReportInput = z.object({
+  zeitraum: z
+    .string()
+    .optional()
+    .describe(
+      "Zeitraum: dieser-monat, letzter-monat, dieses-jahr, letztes-jahr, Q1-2026, 2025, letzte-12-monate"
+    ),
+  dummyNummer: z
+    .string()
+    .optional()
+    .describe("Artikelnummer des Dummy-Artikels (Standard: erster Eintrag aus OPENXE_DUMMY_ARTICLES bzw. '100000')"),
+  quelle: z
+    .enum(["rechnungen", "auftraege", "angebote"])
+    .default("rechnungen")
+    .describe("Belegquelle: rechnungen (Standard, nur freigegeben), auftraege oder angebote"),
+  minAnzahl: z.coerce
+    .number()
+    .int()
+    .positive()
+    .optional()
+    .default(1)
+    .describe("Nur Positionen anzeigen die mindestens N mal vorkamen (z.B. 2 fuer Wiederkehrer)"),
+  top: z.coerce
+    .number()
+    .int()
+    .positive()
+    .optional()
+    .default(30)
+    .describe("Maximale Anzahl Zeilen (sortiert nach Umsatz absteigend, Standard: 30)"),
+});
+
+function getDefaultDummyArticles(): string[] {
+  const raw = process.env.OPENXE_DUMMY_ARTICLES;
+  if (raw && raw.trim() !== "") {
+    return raw
+      .split(",")
+      .map((s) => s.trim())
+      .filter(Boolean);
+  }
+  return ["100000"];
+}
 
 const OpenItemsReportInput = z.object({
   mode: z
@@ -248,6 +301,15 @@ export const REPORT_TOOL_DEFINITIONS: ToolDefinition[] = [
     inputSchema: zodToJsonSchema(PeriodComparisonInput) as Record<string, unknown>,
     annotations: READ_ONLY_ANNOTATIONS,
   },
+  {
+    name: "openxe-report-dummy-articles",
+    description:
+      "Dummy-Artikel-Auswertung (Standard-Nr. 100000): Schluesselt historische Dummy-Positionen nach Positions-Bezeichnung auf, " +
+      "zeigt Haeufigkeit, Gesamtmenge, Umsatz, Min/Avg/Max-Preis sowie Empfehlungen ('STAMMARTIKEL-KANDIDAT'), " +
+      "aus denen direkt echte Artikel per create-article angelegt werden koennen. Optional: zeitraum, dummyNummer, quelle (rechnungen|auftraege|angebote), minAnzahl, top.",
+    inputSchema: zodToJsonSchema(DummyArticlesReportInput) as Record<string, unknown>,
+    annotations: READ_ONLY_ANNOTATIONS,
+  },
 ];
 
 // ============================================================================
@@ -258,7 +320,13 @@ async function handleRevenueReport(
   args: Record<string, unknown>,
   client: OpenXEClient
 ): Promise<ToolResult> {
-  const { groupBy, zeitraum, top, includeMargin } = RevenueReportInput.parse(args);
+  const { groupBy, zeitraum, top, includeMargin, expandDummy, dummyArticles } =
+    RevenueReportInput.parse(args);
+  const dummySet = new Set(
+    (dummyArticles && dummyArticles.length > 0 ? dummyArticles : getDefaultDummyArticles()).map(
+      (n) => n.trim().toLowerCase()
+    )
+  );
 
   // 1. Fetch invoices (with positions for artikel grouping or margin)
   const needPositions = groupBy === "artikel" || includeMargin;
@@ -315,7 +383,12 @@ async function handleRevenueReport(
       const posList = Array.isArray(positionen) ? positionen : [positionen];
       for (const pos of posList) {
         if (!pos) continue;
-        const key = String(pos.nummer || pos.artikelnummer || "(ohne Nummer)");
+        const rawNum = String(pos.nummer || pos.artikelnummer || "(ohne Nummer)").trim();
+        let key = rawNum;
+        if (expandDummy && dummySet.has(rawNum.toLowerCase())) {
+          const label = String(pos.bezeichnung || "").trim().replace(/\s+/g, " ");
+          key = label ? `[DUMMY ${rawNum}] ${label}` : `[DUMMY ${rawNum}] (ohne Bezeichnung)`;
+        }
         const entry = getOrCreate(key);
         const menge = parseFloat(pos.menge) || 0;
         const preis = parseFloat(pos.preis) || 0;
@@ -1151,6 +1224,178 @@ async function handlePeriodComparison(
 }
 
 // ============================================================================
+// Tool 6: Dummy Articles Report (Dummy-100000 Aufschluesselung & Kandidaten)
+// ============================================================================
+
+async function handleDummyArticlesReport(
+  args: Record<string, unknown>,
+  client: OpenXEClient
+): Promise<ToolResult> {
+  const { zeitraum, dummyNummer, quelle, minAnzahl, top } =
+    DummyArticlesReportInput.parse(args);
+  const targetNum = (dummyNummer ?? getDefaultDummyArticles()[0] ?? "100000").trim();
+  const targetLower = targetNum.toLowerCase();
+
+  const endpoint = `/v1/belege/${quelle}`;
+  const result = await fetchFilteredList(
+    client,
+    endpoint,
+    { include: "positionen" },
+    { fetchAll: true, skipSlim: true }
+  );
+  let docs: any[] = result.data;
+  const truncated = result.meta.truncated;
+
+  // For invoices, count only finalized (freigegeben) documents
+  if (quelle === "rechnungen") {
+    docs = docs.filter(
+      (r: any) => String(r.status || "").toLowerCase() === "freigegeben"
+    );
+  }
+
+  if (zeitraum) {
+    const { von, bis } = resolveZeitraum(zeitraum);
+    docs = docs.filter((r: any) => r.datum && r.datum >= von && r.datum <= bis);
+  }
+
+  type DummyGroup = {
+    displayLabel: string;
+    anzahl: number;
+    menge: number;
+    umsatz: number;
+    preisSum: number;
+    preisMin: number;
+    preisMax: number;
+    ekSum: number;
+    ekCount: number;
+    letztesDatum: string;
+    einheit: string;
+  };
+
+  const groups = new Map<string, DummyGroup>();
+  let totalPositions = 0;
+
+  for (const doc of docs) {
+    const positionen = doc.positionen || doc.position || [];
+    const posList = Array.isArray(positionen) ? positionen : [positionen];
+    const docDate = String(doc.datum || "");
+
+    for (const pos of posList) {
+      if (!pos) continue;
+      const num = String(pos.nummer || pos.artikelnummer || "").trim();
+      if (num.toLowerCase() !== targetLower) continue;
+
+      totalPositions++;
+      const cleanLabel =
+        String(pos.bezeichnung || "").trim().replace(/\s+/g, " ") ||
+        "(ohne Bezeichnung)";
+      const normKey = cleanLabel.toLowerCase();
+      const menge = parseFloat(pos.menge) || 0;
+      const preis = parseFloat(pos.preis) || 0;
+      const ek = parseFloat(pos.einkaufspreis) || 0;
+      const einheit = String(pos.einheit || "").trim();
+
+      let entry = groups.get(normKey);
+      if (!entry) {
+        entry = {
+          displayLabel: cleanLabel,
+          anzahl: 0,
+          menge: 0,
+          umsatz: 0,
+          preisSum: 0,
+          preisMin: preis,
+          preisMax: preis,
+          ekSum: 0,
+          ekCount: 0,
+          letztesDatum: docDate,
+          einheit,
+        };
+        groups.set(normKey, entry);
+      }
+
+      entry.anzahl++;
+      entry.menge += menge;
+      entry.umsatz += menge * preis;
+      entry.preisSum += preis;
+      if (preis < entry.preisMin) entry.preisMin = preis;
+      if (preis > entry.preisMax) entry.preisMax = preis;
+      if (ek > 0) {
+        entry.ekSum += ek;
+        entry.ekCount++;
+      }
+      if (docDate > entry.letztesDatum) {
+        entry.letztesDatum = docDate;
+        entry.displayLabel = cleanLabel;
+      }
+      if (!entry.einheit && einheit) {
+        entry.einheit = einheit;
+      }
+    }
+  }
+
+  let rows: Array<Record<string, string | number>> = [];
+  for (const entry of groups.values()) {
+    if (entry.anzahl < minAnzahl) continue;
+    const avgPreis = entry.anzahl > 0 ? round2(entry.preisSum / entry.anzahl) : 0;
+    const avgEk = entry.ekCount > 0 ? round2(entry.ekSum / entry.ekCount) : 0;
+    const umsatz = round2(entry.umsatz);
+    const empfehlung =
+      entry.anzahl >= 2 || umsatz >= 500 ? "STAMMARTIKEL-KANDIDAT" : "Einmalartikel";
+
+    rows.push({
+      bezeichnung: entry.displayLabel,
+      anzahl: entry.anzahl,
+      menge: round2(entry.menge),
+      umsatz_netto: umsatz,
+      preis_avg: avgPreis,
+      preis_spanne:
+        entry.preisMin === entry.preisMax
+          ? String(round2(entry.preisMin))
+          : `${round2(entry.preisMin)}-${round2(entry.preisMax)}`,
+      ek_avg: avgEk,
+      letztes_datum: entry.letztesDatum || "-",
+      empfehlung,
+    });
+  }
+
+  rows.sort(
+    (a, b) =>
+      (b.umsatz_netto as number) - (a.umsatz_netto as number) ||
+      (b.anzahl as number) - (a.anzahl as number)
+  );
+
+  const candidateCount = rows.filter((r) => r.empfehlung === "STAMMARTIKEL-KANDIDAT").length;
+  const shown = top > 0 ? rows.slice(0, top) : rows;
+  const totalUmsatz = round2(
+    rows.reduce((sum, r) => sum + (r.umsatz_netto as number), 0)
+  );
+
+  const columns = [
+    "bezeichnung",
+    "anzahl",
+    "menge",
+    "umsatz_netto",
+    "preis_avg",
+    "preis_spanne",
+    "ek_avg",
+    "letztes_datum",
+    "empfehlung",
+  ];
+
+  let text = `=== Dummy-Artikel-Auswertung (Artikelnummer ${targetNum}, Quelle: ${quelle}) ===\n`;
+  if (zeitraum) text += `Zeitraum: ${zeitraum}\n`;
+  text += `Gefundene Dummy-Positionen: ${totalPositions} (${groups.size} unterschiedliche Bezeichnungen, ${candidateCount} Stammartikel-Kandidaten)\n\n`;
+  text += `${buildTable(columns, shown)}\n`;
+  text += `\n--- Gesamt-Dummy-Umsatz: ${totalUmsatz} EUR (angezeigt: ${shown.length}/${rows.length}) ---`;
+  if (candidateCount > 0) {
+    text += `\n\nTipp: Aus den markierten STAMMARTIKEL-KANDIDATen koennen direkt echte Artikel ueber create-article angelegt werden (z.B. name_de=<bezeichnung>, preis=<preis_avg>, einmalartikel=false oder true).`;
+  }
+  text = appendTruncationWarning(text, truncated, `${quelle}-Datenmenge`);
+
+  return { content: [{ type: "text", text }] };
+}
+
+// ============================================================================
 // Main Dispatcher
 // ============================================================================
 
@@ -1170,6 +1415,8 @@ export async function handleReportTool(
       return handleProcurementReport(args, client);
     case "openxe-report-period-comparison":
       return handlePeriodComparison(args, client);
+    case "openxe-report-dummy-articles":
+      return handleDummyArticlesReport(args, client);
     default:
       return {
         content: [{ type: "text", text: `Unknown report tool: ${toolName}` }],

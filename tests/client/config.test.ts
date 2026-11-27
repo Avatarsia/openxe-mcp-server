@@ -1,5 +1,5 @@
 import { describe, it, expect, afterEach } from "vitest";
-import { loadConfig } from "../../src/config.js";
+import { loadConfig, loadConfigSafe, parseConfig } from "../../src/config.js";
 
 describe("loadConfig", () => {
   const origEnv = { ...process.env };
@@ -83,5 +83,60 @@ describe("loadConfig", () => {
     process.env.OPENXE_API_PATH = "";
     const config = loadConfig();
     expect(config.apiPath).toBeNull();
+  });
+});
+
+describe("parseConfig", () => {
+  it("returns ok with a normalised config for valid input", () => {
+    const result = parseConfig(
+      { OPENXE_URL: "https://erp.example.com/", OPENXE_USERNAME: "u", OPENXE_PASSWORD: "p" },
+      { warn: false }
+    );
+    expect(result.ok).toBe(true);
+    if (result.ok) {
+      expect(result.config.baseUrl).toBe("https://erp.example.com");
+      expect(result.config.mode).toBe("router");
+      expect(result.config.apiPath).toBeNull();
+    }
+  });
+
+  it("returns errors (not throw) for missing required fields", () => {
+    const result = parseConfig({ OPENXE_URL: "https://x.example.com" }, { warn: false });
+    expect(result.ok).toBe(false);
+    if (!result.ok) {
+      expect(result.errors.join("\n")).toMatch(/OPENXE_USERNAME/);
+      expect(result.errors.join("\n")).toMatch(/OPENXE_PASSWORD/);
+    }
+  });
+
+  it("rejects an invalid URL", () => {
+    const result = parseConfig(
+      { OPENXE_URL: "not-a-url", OPENXE_USERNAME: "u", OPENXE_PASSWORD: "p" },
+      { warn: false }
+    );
+    expect(result.ok).toBe(false);
+  });
+});
+
+describe("loadConfigSafe", () => {
+  const origEnv = { ...process.env };
+  afterEach(() => { process.env = { ...origEnv }; });
+
+  it("returns ok:false with errors instead of throwing when creds are missing", () => {
+    delete process.env.OPENXE_URL;
+    delete process.env.OPENXE_USERNAME;
+    delete process.env.OPENXE_PASSWORD;
+    const result = loadConfigSafe();
+    expect(result.ok).toBe(false);
+    if (!result.ok) expect(result.errors.length).toBeGreaterThan(0);
+  });
+
+  it("returns ok:true with config when env is valid", () => {
+    process.env.OPENXE_URL = "https://erp.example.com";
+    process.env.OPENXE_USERNAME = "apiuser";
+    process.env.OPENXE_PASSWORD = "secret123";
+    const result = loadConfigSafe();
+    expect(result.ok).toBe(true);
+    if (result.ok) expect(result.config.username).toBe("apiuser");
   });
 });

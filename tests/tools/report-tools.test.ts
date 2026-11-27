@@ -110,6 +110,74 @@ describe("Report Tools", () => {
     });
   });
 
+  describe("Dummy article expansion & openxe-report-dummy-articles", () => {
+    it("expands dummy article 100000 by position bezeichnung in revenue report groupBy=artikel", async () => {
+      mockClient.get.mockResolvedValue({
+        data: [
+          {
+            id: 1,
+            belegnr: "RE-10",
+            datum: "2026-05-01",
+            status: "freigegeben",
+            positionen: [
+              { nummer: "100000", bezeichnung: "Sonderhalterung PETG", menge: 2, preis: 50 },
+              { nummer: "100000", bezeichnung: "CAD Konstruktion", menge: 1, preis: 120 },
+              { nummer: "1000001", bezeichnung: "Kabelset", menge: 1, preis: 20 },
+            ],
+          },
+        ],
+      });
+
+      const res = await handleReportTool(
+        "openxe-report-revenue",
+        { groupBy: "artikel" },
+        mockClient as unknown as OpenXEClient
+      );
+      const text = res.content[0].text;
+      expect(text).toContain("[DUMMY 100000] Sonderhalterung PETG");
+      expect(text).toContain("[DUMMY 100000] CAD Konstruktion");
+      expect(text).toContain("1000001");
+    });
+
+    it("identifies recurring dummy positions as STAMMARTIKEL-KANDIDAT in openxe-report-dummy-articles", async () => {
+      mockClient.get.mockResolvedValue({
+        data: [
+          {
+            id: 1,
+            belegnr: "RE-10",
+            datum: "2026-05-01",
+            status: "freigegeben",
+            positionen: [
+              { nummer: "100000", bezeichnung: "Sonderhalterung PETG", menge: 2, preis: 50, einkaufspreis: 15 },
+              { nummer: "100000", bezeichnung: "Einmalige Beratung", menge: 1, preis: 80 },
+            ],
+          },
+          {
+            id: 2,
+            belegnr: "RE-11",
+            datum: "2026-06-01",
+            status: "freigegeben",
+            positionen: [
+              { nummer: "100000", bezeichnung: "sonderhalterung  petg", menge: 3, preis: 60, einkaufspreis: 15 },
+            ],
+          },
+        ],
+      });
+
+      const res = await handleReportTool(
+        "openxe-report-dummy-articles",
+        {},
+        mockClient as unknown as OpenXEClient
+      );
+      const text = res.content[0].text;
+      expect(text).toContain("Dummy-Artikel-Auswertung (Artikelnummer 100000");
+      expect(text).toContain("STAMMARTIKEL-KANDIDAT");
+      expect(text).toContain("Einmalartikel");
+      expect(text).toContain("280"); // 2*50 + 3*60
+      expect(text).toContain("create-article");
+    });
+  });
+
   // --- Integration: Open items report mode=liste ---
 
   describe("handleOpenItemsReport mode=liste", () => {

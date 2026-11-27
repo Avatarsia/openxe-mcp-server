@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 
 import "dotenv/config";
+import { z } from "zod";
 import { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import type {
@@ -13,7 +14,9 @@ import {
   ReadResourceRequestSchema,
 } from "@modelcontextprotocol/sdk/types.js";
 
-import { loadConfig } from "./config.js";
+import path from "node:path";
+import { loadConfigSafe } from "./config.js";
+import { buildAccessPolicy, type AccessPolicy } from "./scopes.js";
 import { OpenXEClient, EndpointNotAvailableError } from "./client/openxe-client.js";
 import { handleArticleResource } from "./resources/articles.js";
 import {
@@ -32,6 +35,10 @@ import {
   ADDRESS_TOOL_DEFINITIONS,
   handleAddressTool,
 } from "./tools/address-tools.js";
+import {
+  ARTICLE_TOOL_DEFINITIONS,
+  handleArticleTool,
+} from "./tools/article-tools.js";
 import {
   DOCUMENT_TOOL_DEFINITIONS,
   handleDocumentTool,
@@ -79,21 +86,95 @@ import {
   REPORT_TOOL_DEFINITIONS,
   handleReportTool,
 } from "./tools/report-tools.js";
+import {
+  SETUP_TOOL_DEFINITION,
+  handleSetupTool,
+  type SetupContext,
+} from "./tools/setup-tools.js";
+import { formatZodErrorResult } from "./utils/zod-error.js";
 
 // ---------------------------------------------------------------------------
 // Audit logging (opt-in via OPENXE_AUDIT_LOG=1)
 // ---------------------------------------------------------------------------
+const SENSITIVE_KEY = /password|secret|token|key|iban|swift|paypal/i;
+
+/** Recursively redact sensitive values — handles nested objects/arrays
+ *  (e.g. the openxe-setup tool nests `password` under `params`). */
+function redactSensitive(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(redactSensitive);
+  if (value && typeof value === "object") {
+    const out: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
+      out[k] = SENSITIVE_KEY.test(k) ? "[REDACTED]" : redactSensitive(v);
+    }
+    return out;
+  }
+  return value;
+}
+
 function auditLog(toolName: string, args: Record<string, unknown>): void {
   if (!process.env.OPENXE_AUDIT_LOG) return;
   const timestamp = new Date().toISOString();
-  // Redact sensitive fields
-  const safeArgs = { ...args };
-  for (const key of Object.keys(safeArgs)) {
-    if (/password|secret|token|key|iban|swift|paypal/i.test(key)) {
-      safeArgs[key] = '[REDACTED]';
+  console.error(`[AUDIT] ${timestamp} tool=${toolName} args=${JSON.stringify(redactSensitive(args))}`);
+}
+
+/** Path of the `.env` file startup loads (dotenv reads cwd/.env by default). */
+function resolveEnvPath(): string {
+  return process.env.OPENXE_ENV_FILE
+    ? path.resolve(process.env.OPENXE_ENV_FILE)
+    : path.resolve(process.cwd(), ".env");
+}
+
+// ---------------------------------------------------------------------------
+// Setup mode: booted when config is missing/invalid. Exposes only the
+// `openxe-setup` tool so a local LLM can diagnose, guide, and write `.env`
+// (the chicken-and-egg case: the server can't read ERP data yet, but it can
+// still help the user configure itself). Normal tools become available after
+// a successful configure + restart.
+// ---------------------------------------------------------------------------
+async function runSetupMode(errors: string[], envPath: string): Promise<void> {
+  console.error("[WARN] OpenXE config incomplete — starting in SETUP mode (only openxe-setup available).");
+  for (const e of errors) console.error("  - " + e);
+
+  const ctx: SetupContext = {
+    config: null,
+    setupMode: true,
+    setupErrors: errors,
+    envPath,
+    env: process.env,
+  };
+
+  const server = new Server(
+    { name: "openxe-mcp-server", version: "0.1.0" },
+    {
+      capabilities: { tools: {} },
+      instructions:
+        "OpenXE ERP connector — SETUP mode. Configuration is incomplete, so ERP tools are unavailable. " +
+        "Use the single `openxe-setup` tool: action=status to see what's missing, action=guide for steps, " +
+        "action=test to verify connection params, action=configure to write `.env`. After configure, the user " +
+        "must restart the MCP server (in LM Studio: Force restart / Refresh tools).",
     }
-  }
-  console.error(`[AUDIT] ${timestamp} tool=${toolName} args=${JSON.stringify(safeArgs)}`);
+  );
+
+  server.setRequestHandler(ListToolsRequestSchema, async () => {
+    return { tools: [SETUP_TOOL_DEFINITION] };
+  });
+
+  server.setRequestHandler(CallToolRequestSchema, async (request): Promise<ServerResult> => {
+    const { name, arguments: args } = request.params;
+    const toolArgs = (args ?? {}) as Record<string, unknown>;
+    auditLog(name, toolArgs);
+
+    if (name === "openxe-setup") {
+      return handleSetupTool(toolArgs, ctx) as Promise<ServerResult>;
+    }
+    return {
+      content: [{ type: "text" as const, text: `Server is in setup mode — only "openxe-setup" is available (got "${name}").` }],
+      isError: true,
+    } as ServerResult;
+  });
+
+  await startTransport(server);
 }
 
 // ---------------------------------------------------------------------------
@@ -103,15 +184,20 @@ function auditLog(toolName: string, args: Record<string, unknown>): void {
 // quirks, workflow ordering) belong in each tool's `description`, not here.
 // Official Anthropic example servers use empty `instructions` entirely; we
 // keep a brief server-wide context block as guidance for small local LLMs.
-function buildInstructions(mode: "router" | "full" | "readonly"): string {
+function buildInstructions(mode: "router" | "full" | "readonly", policy: AccessPolicy): string {
+  const scopePrefix = policy.isRestricted
+    ? `ACCESS SCOPE ACTIVE (${policy.describe()}): only scoped tools/actions/resources are available; server setup is disabled.\n`
+    : "";
+
   if (mode === "router") {
     return [
-      "OpenXE ERP connector — router mode. Two meta-tools expose ~69 ERP operations.",
+      `${scopePrefix}OpenXE ERP connector — router mode.`,
       "",
       "Workflow: first call `openxe-discover` to find the right action, then call `openxe` with {action, params}.",
       "",
       "Core rules:",
       "- Never pass kundennummer or lieferantennummer on create-address — the ERP assigns them.",
+      "- For create-article: omit `nummer` for automatic OpenXE numbering; pass `einmalartikel: true` for one-off items (category 'Einmalartikel', no shop). Never set geloescht=1 (use inaktiv=1).",
       "- For create-order / create-quote / create-invoice / create-credit-note: pass only `adresse` (numeric customer ID). kundennummer is auto-resolved. Positions: [{nummer, menge, preis}] — no `bezeichnung`.",
       "- Date format: YYYY-MM-DD. Amounts: decimal with dot.",
       "- On empty results, suggest alternative filters instead of retrying blindly.",
@@ -120,22 +206,44 @@ function buildInstructions(mode: "router" | "full" | "readonly"): string {
   }
   if (mode === "readonly") {
     return [
-      "OpenXE ERP connector — read-only mode. All write operations are disabled.",
+      `${scopePrefix}OpenXE ERP connector — read-only mode. All write operations are disabled.`,
       "Use list-*/get-*/dashboard/report-*/business-query tools. Each tool description contains its parameters and constraints.",
     ].join("\n");
   }
   // full mode
   return [
-    "OpenXE ERP connector — full mode (~69 tools).",
+    `${scopePrefix}OpenXE ERP connector — full mode.`,
     "Each tool description contains its exact parameters, required fields, and gotchas. Read descriptions before guessing.",
-    "Server-wide rules: dates YYYY-MM-DD, amounts decimal with dot. Never pass kundennummer/lieferantennummer (ERP assigns them). No `bezeichnung` on Beleg positions.",
+    "Server-wide rules: dates YYYY-MM-DD, amounts decimal with dot. Never pass kundennummer/lieferantennummer (ERP assigns them). No `bezeichnung` on Beleg positions. Never hard-delete articles (use inaktiv=1).",
   ].join("\n");
 }
 
 async function main() {
-  const config = loadConfig();
+  const envPath = resolveEnvPath();
+  const configResult = loadConfigSafe();
+
+  // Config incomplete/invalid → boot into setup mode (only `openxe-setup`
+  // exposed) so a local LLM can guide the user and write `.env`.
+  if (!configResult.ok) {
+    await runSetupMode(configResult.errors, envPath);
+    return;
+  }
+
+  const config = configResult.config;
+  const policy = buildAccessPolicy({
+    mode: config.mode,
+    scopes: config.scopes,
+    allowedActions: config.allowedActions,
+  });
   const client = new OpenXEClient(config);
   client.startApiPathDetection();
+
+  const setupCtx: SetupContext = {
+    config,
+    setupMode: false,
+    envPath,
+    env: process.env,
+  };
 
   const server = new Server(
     {
@@ -147,57 +255,66 @@ async function main() {
         resources: {},
         tools: {},
       },
-      instructions: buildInstructions(config.mode),
+      instructions: buildInstructions(config.mode, policy),
     }
   );
 
   // === List Resources ===
   server.setRequestHandler(ListResourcesRequestSchema, async () => {
+    const allResources = [
+      // Addresses
+      {
+        uri: "openxe://adressen",
+        name: "OpenXE Addresses",
+        description:
+          "List addresses (customers, suppliers, employees). SERVER LIMITATION: Only ?kundennummer= filter works; all other filters (name, typ, land, etc.) and sort are silently ignored by AddressController. Pagination: ?items=N&page=N. Workaround: fetch all and filter client-side.",
+        mimeType: "application/json",
+      },
+      {
+        uri: "openxe://lieferadressen",
+        name: "OpenXE Delivery Addresses",
+        description:
+          "List delivery addresses. Filters: adresse, name, land, standardlieferadresse.",
+        mimeType: "application/json",
+      },
+      // Articles
+      {
+        uri: "openxe://artikel",
+        name: "OpenXE Articles (READ-ONLY)",
+        description:
+          "List articles. Filters: typ, name_de, nummer, projekt, ausverkauft, topseller. Include: verkaufspreise, lagerbestand, dateien, projekt. NOTE: no preis/waehrung/aktiv fields; use include=verkaufspreise for prices, inaktiv field (inverted) for active status.",
+        mimeType: "application/json",
+      },
+      {
+        uri: "openxe://artikelkategorien",
+        name: "OpenXE Article Categories",
+        description:
+          "List article categories. Filters: bezeichnung, projekt, parent.",
+        mimeType: "application/json",
+      },
+      // Documents
+      ...getDocumentResourceDefinitions(),
+      // Master Data
+      ...getMasterDataResourceDefinitions(),
+      // Inventory & Other
+      ...getInventoryResourceDefinitions(),
+    ];
     return {
-      resources: [
-        // Addresses
-        {
-          uri: "openxe://adressen",
-          name: "OpenXE Addresses",
-          description:
-            "List addresses (customers, suppliers, employees). SERVER LIMITATION: Only ?kundennummer= filter works; all other filters (name, typ, land, etc.) and sort are silently ignored by AddressController. Pagination: ?items=N&page=N. Workaround: fetch all and filter client-side.",
-          mimeType: "application/json",
-        },
-        {
-          uri: "openxe://lieferadressen",
-          name: "OpenXE Delivery Addresses",
-          description:
-            "List delivery addresses. Filters: adresse, name, land, standardlieferadresse.",
-          mimeType: "application/json",
-        },
-        // Articles
-        {
-          uri: "openxe://artikel",
-          name: "OpenXE Articles (READ-ONLY)",
-          description:
-            "List articles. Filters: typ, name_de, nummer, projekt, ausverkauft, topseller. Include: verkaufspreise, lagerbestand, dateien, projekt. NOTE: no preis/waehrung/aktiv fields; use include=verkaufspreise for prices, inaktiv field (inverted) for active status.",
-          mimeType: "application/json",
-        },
-        {
-          uri: "openxe://artikelkategorien",
-          name: "OpenXE Article Categories",
-          description:
-            "List article categories. Filters: bezeichnung, projekt, parent.",
-          mimeType: "application/json",
-        },
-        // Documents
-        ...getDocumentResourceDefinitions(),
-        // Master Data
-        ...getMasterDataResourceDefinitions(),
-        // Inventory & Other
-        ...getInventoryResourceDefinitions(),
-      ],
+      resources: policy.isRestricted
+        ? allResources.filter((r) => policy.isResourceAllowed(r.uri))
+        : allResources,
     };
   });
 
   // === Read Resource ===
   server.setRequestHandler(ReadResourceRequestSchema, async (request): Promise<ServerResult> => {
     const { uri } = request.params;
+
+    if (policy.isRestricted && !policy.isResourceAllowed(uri)) {
+      throw new Error(
+        `Blocked: Resource "${uri}" is outside the active scope (${policy.describe()}).`
+      );
+    }
 
     // Try each resource handler in order
     const handlers = [
@@ -270,6 +387,7 @@ async function main() {
   // === List Tools ===
   const FULL_TOOLS = [
     ...ADDRESS_TOOL_DEFINITIONS,
+    ...ARTICLE_TOOL_DEFINITIONS,
     ...DOCUMENT_TOOL_DEFINITIONS,
     ...DOCUMENT_READ_TOOL_DEFINITIONS,
     ...SUBSCRIPTION_TOOL_DEFINITIONS,
@@ -283,8 +401,12 @@ async function main() {
   ];
 
   // Read-only mode: only read tools, document read tools, dashboard, reports, and business queries
+  const ARTICLE_READONLY_TOOLS = ARTICLE_TOOL_DEFINITIONS.filter(
+    (t) => t.annotations?.readOnlyHint === true
+  );
   const READONLY_TOOLS = [
     ...READ_TOOL_DEFINITIONS,
+    ...ARTICLE_READONLY_TOOLS,
     ...DOCUMENT_READ_TOOL_DEFINITIONS,
     ...DASHBOARD_TOOL_DEFINITIONS,
     ...REPORT_TOOL_DEFINITIONS,
@@ -296,11 +418,23 @@ async function main() {
     ROUTER_TOOL_DEFINITION,
   ];
 
-  const ALL_TOOLS = config.mode === "router"
-    ? ROUTER_TOOLS
-    : config.mode === "readonly"
-      ? READONLY_TOOLS
-      : FULL_TOOLS;
+  const modeTools =
+    config.mode === "router"
+      ? ROUTER_TOOLS
+      : config.mode === "readonly"
+        ? READONLY_TOOLS
+        : FULL_TOOLS;
+
+  const scopedTools = policy.isRestricted
+    ? modeTools.filter((t) => policy.isToolAllowed(t.name))
+    : modeTools;
+
+  const ALL_TOOLS = [
+    ...scopedTools,
+    // Server-management tool — available in unrestricted modes only.
+    // Hidden and blocked when OPENXE_SCOPES or OPENXE_ALLOWED_ACTIONS is active.
+    ...(policy.allowSetupTool ? [SETUP_TOOL_DEFINITION] : []),
+  ];
 
   if (config.mode === "readonly") {
     console.error("[INFO] Running in read-only mode \u2014 write operations disabled");
@@ -314,6 +448,9 @@ async function main() {
   // === Call Tool ===
   const addressToolNames = new Set(
     ADDRESS_TOOL_DEFINITIONS.map((t) => t.name)
+  );
+  const articleToolNames = new Set(
+    ARTICLE_TOOL_DEFINITIONS.map((t) => t.name)
   );
   const documentToolNames = new Set(
     DOCUMENT_TOOL_DEFINITIONS.map((t) => t.name)
@@ -350,6 +487,53 @@ async function main() {
 
     auditLog(name, toolArgs);
 
+    // Setup/management tool — disabled whenever a scope/allowlist restricts this server.
+    if (name === "openxe-setup") {
+      if (!policy.allowSetupTool) {
+        return {
+          content: [
+            {
+              type: "text" as const,
+              text: `Blocked: "openxe-setup" is disabled while access scope restrictions (${policy.describe()}) are active.`,
+            },
+          ],
+          isError: true,
+        } as ServerResult;
+      }
+      return handleSetupTool(toolArgs, setupCtx) as Promise<ServerResult>;
+    }
+
+    // Enforce scope / allowlist restrictions
+    if (policy.isRestricted && !policy.isToolAllowed(name)) {
+      return {
+        content: [
+          {
+            type: "text" as const,
+            text: `Blocked: "${name}" is not allowed in the active access scope (${policy.describe()}).`,
+          },
+        ],
+        isError: true,
+      } as ServerResult;
+    }
+
+    // Enforce upload-file objekt_typ restriction in scoped mode (e.g. articles -> artikel only)
+    if (name === "openxe-upload-file" && policy.allowedUploadObjektTypes) {
+      const objektTyp = String(toolArgs?.objekt_typ ?? "").trim().toLowerCase();
+      if (!policy.allowedUploadObjektTypes.has(objektTyp)) {
+        return {
+          content: [
+            {
+              type: "text" as const,
+              text:
+                `Blocked: openxe-upload-file with objekt_typ="${objektTyp}" is not allowed in the active scope (${policy.describe()}). ` +
+                `Allowed: ${[...policy.allowedUploadObjektTypes].join(", ")}.`,
+            },
+          ],
+          isError: true,
+        } as ServerResult;
+      }
+    }
+
     // In readonly mode, reject any tool not in the readonly set
     if (config.mode === "readonly" && !readonlyToolNames.has(name)) {
       return {
@@ -358,47 +542,60 @@ async function main() {
       } as ServerResult;
     }
 
-    // Router mode tools
-    if (name === "openxe-discover") {
-      return handleDiscover(toolArgs, sessionId) as ServerResult;
-    }
-    if (name === "openxe") {
-      return handleRouter(toolArgs, client) as Promise<ServerResult>;
-    }
+    // ZodError from any handler's input parse becomes a correction message
+    // (isError result) instead of bubbling to the MCP SDK as a raw -32603
+    // protocol error — local LLMs need actionable feedback to retry.
+    try {
+      // Router mode tools
+      if (name === "openxe-discover") {
+        return handleDiscover(toolArgs, sessionId, policy) as ServerResult;
+      }
+      if (name === "openxe") {
+        return (await handleRouter(toolArgs, client, policy)) as ServerResult;
+      }
 
-    // Full mode tools (also reachable internally via router)
-    if (addressToolNames.has(name)) {
-      return handleAddressTool(name, toolArgs, client) as Promise<ServerResult>;
-    }
-    if (documentReadToolNames.has(name)) {
-      return handleDocumentReadTool(name, toolArgs, client) as Promise<ServerResult>;
-    }
-    if (documentToolNames.has(name)) {
-      return handleDocumentTool(name, toolArgs, client) as Promise<ServerResult>;
-    }
-    if (subscriptionToolNames.has(name)) {
-      return handleSubscriptionTool(name, toolArgs, client) as Promise<ServerResult>;
-    }
-    if (timeToolNames.has(name)) {
-      return handleTimeTool(name, toolArgs, client) as Promise<ServerResult>;
-    }
-    if (readToolNames.has(name)) {
-      return handleReadTool(name, toolArgs, client) as Promise<ServerResult>;
-    }
-    if (dashboardToolNames.has(name)) {
-      return handleDashboardTool(name, toolArgs, client) as Promise<ServerResult>;
-    }
-    if (procurementToolNames.has(name)) {
-      return handleProcurementTool(name, toolArgs, client) as Promise<ServerResult>;
-    }
-    if (reportToolNames.has(name)) {
-      return handleReportTool(name, toolArgs, client) as Promise<ServerResult>;
-    }
-    if (name === "openxe-business-query") {
-      return handleBusinessQueryTool(toolArgs, client) as Promise<ServerResult>;
-    }
-    if (name === "openxe-batch-pdf") {
-      return handleBatchPDFTool(name, toolArgs, client) as Promise<ServerResult>;
+      // Full mode tools (also reachable internally via router)
+      if (addressToolNames.has(name)) {
+        return (await handleAddressTool(name, toolArgs, client)) as ServerResult;
+      }
+      if (articleToolNames.has(name)) {
+        return (await handleArticleTool(name, toolArgs, client)) as ServerResult;
+      }
+      if (documentReadToolNames.has(name)) {
+        return (await handleDocumentReadTool(name, toolArgs, client)) as ServerResult;
+      }
+      if (documentToolNames.has(name)) {
+        return (await handleDocumentTool(name, toolArgs, client)) as ServerResult;
+      }
+      if (subscriptionToolNames.has(name)) {
+        return (await handleSubscriptionTool(name, toolArgs, client)) as ServerResult;
+      }
+      if (timeToolNames.has(name)) {
+        return (await handleTimeTool(name, toolArgs, client)) as ServerResult;
+      }
+      if (readToolNames.has(name)) {
+        return (await handleReadTool(name, toolArgs, client)) as ServerResult;
+      }
+      if (dashboardToolNames.has(name)) {
+        return (await handleDashboardTool(name, toolArgs, client)) as ServerResult;
+      }
+      if (procurementToolNames.has(name)) {
+        return (await handleProcurementTool(name, toolArgs, client)) as ServerResult;
+      }
+      if (reportToolNames.has(name)) {
+        return (await handleReportTool(name, toolArgs, client)) as ServerResult;
+      }
+      if (name === "openxe-business-query") {
+        return (await handleBusinessQueryTool(toolArgs, client)) as ServerResult;
+      }
+      if (name === "openxe-batch-pdf") {
+        return (await handleBatchPDFTool(name, toolArgs, client)) as ServerResult;
+      }
+    } catch (err) {
+      if (err instanceof z.ZodError) {
+        return formatZodErrorResult(name, err) as ServerResult;
+      }
+      throw err;
     }
 
     return {
@@ -407,7 +604,14 @@ async function main() {
     } as ServerResult;
   });
 
-  // === Start Transport ===
+  await startTransport(server);
+}
+
+// ---------------------------------------------------------------------------
+// Transport (stdio default, --http for remote/LAN). Shared by normal and
+// setup-mode boots.
+// ---------------------------------------------------------------------------
+async function startTransport(server: Server): Promise<void> {
   const transportArg = process.argv[2];
 
   if (transportArg === "--http") {

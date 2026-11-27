@@ -17,6 +17,9 @@
 - Dual API: REST v1 (Reads) + Legacy API (Writes)
 - 3 Modi: `router` (2 kompakte Tools), `full` (69 Tools), `readonly`
 - `router` ist Standard — ideal fuer lokale LLMs mit begrenztem Context
+- `openxe-setup`-Tool (in jedem Modus verfuegbar): actions status/test/configure/guide. Richtet die Verbindung ein und prueft sie — von einer lokalen LLM (LM Studio) aufrufbar
+- Setup-Modus: bei fehlender/ungueltiger Config bootet der Server NICHT hart durch (`loadConfigSafe`), sondern exponiert nur `openxe-setup`, damit die LLM von quasi-null an fuehren + `.env` schreiben kann
+- `configure` schreibt nur mit `OPENXE_ALLOW_SETUP_WRITE=1`, testet erst (test-then-write), Aenderungen erst nach Neustart wirksam (LM Studio: Force restart / Refresh tools)
 
 ## Entwicklung
 - `npm run build` nach jeder Aenderung an src/

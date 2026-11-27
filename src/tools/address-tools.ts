@@ -120,6 +120,40 @@ export function normalizeAddressFields(input: Record<string, any>): Record<strin
     delete normalized[f];
   }
 
+  // Value normalization — local LLMs wrap values in localization objects
+  // ({de: "...", en: "..."}) or send null/"-" placeholders for empty fields.
+  // Must run AFTER the bankverbindung unwrap above, which would otherwise be
+  // collapsed to a single string here. Only objects whose values are all
+  // strings (or null) are unwrapped, so other structures stay intact for Zod.
+  for (const [key, value] of Object.entries(normalized)) {
+    if (value === null) {
+      delete normalized[key];
+      continue;
+    }
+    if (value && typeof value === 'object' && !Array.isArray(value)) {
+      const values = Object.values(value as Record<string, unknown>);
+      const allStrings = values.length > 0 &&
+        values.every((v) => typeof v === 'string' || v === null || v === undefined);
+      if (allStrings) {
+        const de = (value as Record<string, unknown>).de;
+        const firstNonEmpty = values.find(
+          (v): v is string => typeof v === 'string' && v.trim() !== ''
+        );
+        if (typeof de === 'string' && de.trim() !== '') {
+          normalized[key] = de;
+        } else if (firstNonEmpty !== undefined) {
+          normalized[key] = firstNonEmpty;
+        } else {
+          delete normalized[key];
+          continue;
+        }
+      }
+    }
+    if (typeof normalized[key] === 'string' && (normalized[key] as string).trim() === '-') {
+      delete normalized[key];
+    }
+  }
+
   return normalized;
 }
 

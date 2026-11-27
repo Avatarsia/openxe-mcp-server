@@ -35,6 +35,7 @@ async function getAllToolDefinitions() {
     import("../../src/tools/batch-pdf-tools.js"),
     import("../../src/tools/router.js"),
   ]);
+  const setup = await import("../../src/tools/setup-tools.js");
 
   return [
     ...address.ADDRESS_TOOL_DEFINITIONS,
@@ -50,6 +51,7 @@ async function getAllToolDefinitions() {
     batchPdf.BATCH_PDF_TOOL_DEFINITION,
     router.DISCOVER_TOOL_DEFINITION,
     router.ROUTER_TOOL_DEFINITION,
+    setup.SETUP_TOOL_DEFINITION,
   ];
 }
 
@@ -103,6 +105,7 @@ describe("OpenXE MCP Server Integration", () => {
     expect(names).toContain("openxe-batch-pdf");              // batch-pdf
     expect(names).toContain("openxe-discover");               // router meta
     expect(names).toContain("openxe");                        // router meta
+    expect(names).toContain("openxe-setup");                  // setup-tools
   });
 
   it("every tool has a non-empty description and inputSchema", async () => {

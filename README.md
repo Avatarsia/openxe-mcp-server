@@ -236,6 +236,19 @@ Im `full`-Modus wird derselbe Aufruf direkt als Tool `openxe-list-invoices` mit 
 | `OPENXE_MODE` | `router` | `router` (2 Tools, wenig Tokens), `full` (alle einzeln), `readonly` (nur Lesen) |
 | `OPENXE_ALLOW_HTTP` | - | Auf `1` setzen um die HTTP-Warnung im LAN zu unterdruecken |
 | `OPENXE_AUDIT_LOG` | - | Auf `1` setzen fuer Audit-Logging aller Tool-Aufrufe |
+| `OPENXE_ALLOW_SETUP_WRITE` | - | Auf `1` setzen, damit das `openxe-setup`-Tool die `.env` schreiben darf |
+| `OPENXE_ENV_FILE` | `<cwd>/.env` | Abweichender Pfad der `.env`, die `openxe-setup` liest/schreibt |
+
+#### Einrichtung per `openxe-setup`-Tool
+
+Der Server stellt in jedem Modus das Tool `openxe-setup` bereit, mit dem eine (lokale) LLM die Verbindung selbst einrichten und pruefen kann:
+
+- `action=status` — aktuelle Konfiguration (Passwort maskiert), Setup-Modus, ob Schreiben erlaubt ist.
+- `action=guide` — Schritt-fuer-Schritt-Anleitung.
+- `action=test` — Verbindung pruefen (`params` optional: `url`, `username`, `password`, `apiPath`, `timeout`; ohne `params` wird die laufende Config getestet). Erkennt den API-Pfad automatisch und probiert eine Digest-authentifizierte Lese-Anfrage.
+- `action=configure` — schreibt Werte nach `.env`. Braucht `OPENXE_ALLOW_SETUP_WRITE=1`, testet erst und schreibt nur bei Erfolg (`params.force:true` ueberspringt den Test). Passwoerter werden nie in Antworten oder im Audit-Log ausgegeben.
+
+**Setup-Modus:** Fehlen `OPENXE_URL`/`OPENXE_USERNAME`/`OPENXE_PASSWORD` (oder sind ungueltig), bricht der Server nicht ab, sondern startet im *Setup-Modus* und exponiert ausschliesslich `openxe-setup`. So kann die LLM von einer leeren Konfiguration aus fuehren und die `.env` schreiben. Nach `configure` muss der MCP-Server neu geladen werden, damit die neuen Werte aktiv werden — in LM Studio per **Force restart** bzw. **Refresh tools**.
 
 #### Automatische API-Pfad-Erkennung
 

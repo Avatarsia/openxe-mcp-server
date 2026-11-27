@@ -373,7 +373,7 @@ describe("Router Tools", () => {
     });
 
     it("all entries have valid handler types", () => {
-      const validHandlers = ["read", "document-read", "document", "address", "subscription", "dashboard", "time", "business-query", "batch-pdf", "procurement", "report"];
+      const validHandlers = ["read", "document-read", "document", "address", "article", "subscription", "dashboard", "time", "business-query", "batch-pdf", "procurement", "report"];
       for (const entry of ACTION_REGISTRY) {
         expect(validHandlers).toContain(entry.handler);
       }
@@ -381,6 +381,72 @@ describe("Router Tools", () => {
 
     it("has at least 30 actions (covers major functionality)", () => {
       expect(ACTION_REGISTRY.length).toBeGreaterThanOrEqual(30);
+    });
+  });
+
+  describe("Zod validation errors become correction feedback", () => {
+    let mockClient: {
+      get: ReturnType<typeof vi.fn>;
+      post: ReturnType<typeof vi.fn>;
+      put: ReturnType<typeof vi.fn>;
+      delete: ReturnType<typeof vi.fn>;
+      legacyPost: ReturnType<typeof vi.fn>;
+      getRaw: ReturnType<typeof vi.fn>;
+    };
+
+    beforeEach(() => {
+      mockClient = {
+        get: vi.fn().mockResolvedValue({ data: [], pagination: {} }),
+        post: vi.fn().mockResolvedValue({ data: { id: 1 } }),
+        put: vi.fn().mockResolvedValue({ data: { id: 1 } }),
+        delete: vi.fn().mockResolvedValue({}),
+        legacyPost: vi.fn().mockResolvedValue({ data: { id: 1 }, success: true }),
+        getRaw: vi.fn().mockResolvedValue({ data: Buffer.from("fake-pdf"), contentType: "application/pdf" }),
+      };
+    });
+
+    it("returns an isError tool result instead of throwing on invalid params", async () => {
+      const result = await handleRouter(
+        { action: "create-address", params: { typ: 123, name: "X" } },
+        mockClient as unknown as OpenXEClient
+      );
+
+      expect(result.isError).toBe(true);
+      const text = result.content[0].text;
+      expect(text).toContain('Invalid parameters for "create-address"');
+      expect(text).toContain("- typ:");
+      expect(text).toContain("Never wrap values in objects");
+      expect(mockClient.legacyPost).not.toHaveBeenCalled();
+    });
+
+    it("returns an isError tool result when the router input itself is malformed", async () => {
+      const result = await handleRouter(
+        { action: 123 },
+        mockClient as unknown as OpenXEClient
+      );
+
+      expect(result.isError).toBe(true);
+      expect(result.content[0].text).toContain('Invalid parameters for "openxe"');
+    });
+
+    it("create-address with {de, en} object values succeeds end-to-end via router", async () => {
+      const result = await handleRouter(
+        {
+          action: "create-address",
+          params: {
+            typ: { de: "Privatkunde", en: "Private customer" },
+            name: { de: "Jim Presting", en: "" },
+            plz: { de: "89134", en: "89134" },
+          },
+        },
+        mockClient as unknown as OpenXEClient
+      );
+
+      expect(result.isError).toBeUndefined();
+      const [, payload] = mockClient.legacyPost.mock.calls[0];
+      expect(payload.typ).toBe("Privatkunde");
+      expect(payload.name).toBe("Jim Presting");
+      expect(payload.plz).toBe("89134");
     });
   });
 });

@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 import { OpenXEClient, OpenXEApiError } from "../../src/client/openxe-client.js";
 import {
   handleAddressTool,
+  normalizeAddressFields,
   ADDRESS_TOOL_DEFINITIONS,
 } from "../../src/tools/address-tools.js";
 
@@ -163,5 +164,109 @@ describe("Address Tools", () => {
     );
 
     expect(mockClient.delete).toHaveBeenCalledWith("/v1/lieferadressen/7");
+  });
+
+  describe("LLM value normalization (create-address)", () => {
+    it("unwraps {de, en} object values to plain strings, preferring de", async () => {
+      mockClient.legacyPost.mockResolvedValue({ success: true, data: { id: 43 } });
+
+      await handleAddressTool(
+        "openxe-create-address",
+        {
+          typ: { de: "Privatkunde", en: "Private customer" },
+          name: { de: "Jim Presting", en: "" },
+          email: { de: "jim.presting@gmail.com", en: "jim.presting@gmail.com" },
+          strasse: { de: "Erhard-Grözinger Straße 64", en: "" },
+          plz: { de: "89134", en: "89134" },
+          ort: { de: "Blaustein", en: "Blaustein" },
+          land: { de: "DE", en: "DE" },
+        },
+        mockClient as unknown as OpenXEClient
+      );
+
+      const [, payload] = mockClient.legacyPost.mock.calls[0];
+      expect(payload.typ).toBe("Privatkunde");
+      expect(payload.name).toBe("Jim Presting");
+      expect(payload.email).toBe("jim.presting@gmail.com");
+      expect(payload.strasse).toBe("Erhard-Grözinger Straße 64");
+      expect(payload.plz).toBe("89134");
+      expect(payload.ort).toBe("Blaustein");
+      expect(payload.land).toBe("DE");
+    });
+
+    it("falls back to the first non-empty value when de is empty", async () => {
+      mockClient.legacyPost.mockResolvedValue({ success: true, data: { id: 44 } });
+
+      await handleAddressTool(
+        "openxe-create-address",
+        { typ: "firma", name: { de: "", en: "Fallback Ltd" } },
+        mockClient as unknown as OpenXEClient
+      );
+
+      const [, payload] = mockClient.legacyPost.mock.calls[0];
+      expect(payload.name).toBe("Fallback Ltd");
+    });
+
+    it("drops null values instead of failing validation", async () => {
+      mockClient.legacyPost.mockResolvedValue({ success: true, data: { id: 45 } });
+
+      await handleAddressTool(
+        "openxe-create-address",
+        { typ: "herr", name: "Presting", telefon: null },
+        mockClient as unknown as OpenXEClient
+      );
+
+      const [, payload] = mockClient.legacyPost.mock.calls[0];
+      expect("telefon" in payload).toBe(false);
+    });
+
+    it("drops '-' placeholder values (also inside {de, en} wrappers)", async () => {
+      mockClient.legacyPost.mockResolvedValue({ success: true, data: { id: 46 } });
+
+      await handleAddressTool(
+        "openxe-create-address",
+        { typ: "herr", name: "Presting", telefon: { de: "-", en: "-" }, mobil: "-" },
+        mockClient as unknown as OpenXEClient
+      );
+
+      const [, payload] = mockClient.legacyPost.mock.calls[0];
+      expect("telefon" in payload).toBe(false);
+      expect("mobil" in payload).toBe(false);
+    });
+
+    it("drops all-empty object wrappers on optional fields", async () => {
+      mockClient.legacyPost.mockResolvedValue({ success: true, data: { id: 47 } });
+
+      await handleAddressTool(
+        "openxe-create-address",
+        { typ: "herr", name: "Presting", telefon: { de: "", en: "" } },
+        mockClient as unknown as OpenXEClient
+      );
+
+      const [, payload] = mockClient.legacyPost.mock.calls[0];
+      expect("telefon" in payload).toBe(false);
+    });
+  });
+
+  describe("normalizeAddressFields value normalization", () => {
+    it("leaves plain strings and numbers untouched", () => {
+      const out = normalizeAddressFields({ name: "X", projekt: 5 });
+      expect(out).toEqual({ name: "X", projekt: 5 });
+    });
+
+    it("leaves objects with non-string values for Zod to reject", () => {
+      const out = normalizeAddressFields({ name: { foo: 5 } });
+      expect(out.name).toEqual({ foo: 5 });
+    });
+
+    it("still unwraps nested bankverbindung objects into flat fields", () => {
+      const out = normalizeAddressFields({
+        name: "X",
+        bankverbindung: { iban: "DE02120300000000202051", bic: "BYLADEM1001" },
+      });
+      expect(out.iban).toBe("DE02120300000000202051");
+      expect(out.swift).toBe("BYLADEM1001");
+      expect("bankverbindung" in out).toBe(false);
+    });
   });
 });

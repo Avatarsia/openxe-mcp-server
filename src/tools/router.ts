@@ -1,10 +1,12 @@
 import { z } from "zod";
 import { zodToJsonSchema } from "zod-to-json-schema";
 import { OpenXEClient } from "../client/openxe-client.js";
+import { formatZodErrorResult } from "../utils/zod-error.js";
 import { handleReadTool } from "./read-tools.js";
 import { handleDocumentReadTool } from "./document-read-tools.js";
 import { handleDocumentTool } from "./document-tools.js";
 import { handleAddressTool } from "./address-tools.js";
+import { handleArticleTool } from "./article-tools.js";
 import { handleSubscriptionTool } from "./subscription-tools.js";
 import { handleTimeTool } from "./time-tools.js";
 import { handleBusinessQueryTool } from "./business-query-tools.js";
@@ -13,6 +15,7 @@ import { handleDashboardTool } from "./dashboard-tools.js";
 import { handleProcurementTool } from "./procurement-tools.js";
 import { handleReportTool } from "./report-tools.js";
 import { BUSINESS_PRESETS } from "../utils/smart-filters.js";
+import type { AccessPolicy } from "../scopes.js";
 
 // --- Types ---
 
@@ -42,7 +45,7 @@ interface ActionEntry {
   action: string;
   label: string;
   category: Category;
-  handler: "read" | "document-read" | "document" | "address" | "subscription" | "time" | "business-query" | "batch-pdf" | "dashboard" | "procurement" | "report";
+  handler: "read" | "document-read" | "document" | "address" | "article" | "subscription" | "time" | "business-query" | "batch-pdf" | "dashboard" | "procurement" | "report";
   toolName: string; // original openxe-* tool name
 }
 
@@ -52,12 +55,27 @@ const ACTION_REGISTRY: ActionEntry[] = [
   { action: "get-address", label: "Adresse nach ID abrufen (alle Details)", category: "stammdaten", handler: "read", toolName: "openxe-get-address" },
   { action: "list-articles", label: "Artikel auflisten [+Smart Filter] (Filter: nummer, name_de; Include: verkaufspreise, lagerbestand)", category: "stammdaten", handler: "read", toolName: "openxe-list-articles" },
   { action: "get-article", label: "Artikel nach ID (alle Details + Preise + Lager + Einkaufspreise via includeEinkaufspreise)", category: "stammdaten", handler: "read", toolName: "openxe-get-article" },
+  { action: "create-article", label: "Artikel anlegen (name_de Pflicht; nummer leer=automatisch; einmalartikel=true fuer Dummy-Ersatz in Kategorie 'Einmalartikel' ohne Shop; alle WordPress-/SEO-Felder: shop_name_de, kurztext_de, uebersicht_de, beschreibung_de, metatitle_de, metadescription_de, metakeywords_de, gewicht/laenge/breite/hoehe, ean, hersteller, shopartikel, freifeld1..40; Preise direkt via preis/preis_brutto/einkaufspreis)", category: "stammdaten", handler: "article", toolName: "openxe-create-article" },
+  { action: "edit-article", label: "Artikel bearbeiten (id oder nummer + zu aendernde Felder; nicht angegebene Felder bleiben erhalten; kein geloescht=1, nutze inaktiv=1)", category: "stammdaten", handler: "article", toolName: "openxe-edit-article" },
+  { action: "edit-article-price", label: "Artikelpreise (VK/EK & Staffeln) setzen (id oder nummer; Netto-Standard, optional preis_brutto mit Auto-Umrechnung 19%/7%/0%)", category: "stammdaten", handler: "article", toolName: "openxe-edit-article-price" },
   { action: "create-address", label: "Kunde/Lieferant anlegen — System vergibt kundennummer/lieferantennummer automatisch, NICHT selbst angeben. Felder: name, typ, strasse, plz, ort, land, email, telefon, telefax, mobil, internetseite, ansprechpartner, anschreiben (Briefanrede), iban, swift, inhaber, bank, zahlungszieltage, ustid, rolle, Dokumentversand: angebot_email/auftrag_email/rechnungs_email/gutschrift_email/lieferschein_email/bestellung_email + *_cc, rechnung_permail, rechnung_papier, abweichende_rechnungsadresse, Lieferant-Konditionen: zahlungsweiselieferant/zahlungszieltagelieferant/zahlungszielskontolieferant, PayPal: paypal/paypalinhaber/paypalwaehrung, SEPA: mandatsreferenz/glaeubigeridentnr, geburtstag", category: "stammdaten", handler: "address", toolName: "openxe-create-address" },
   { action: "edit-address", label: "Adresse bearbeiten", category: "stammdaten", handler: "address", toolName: "openxe-edit-address" },
   { action: "create-delivery-address", label: "Lieferadresse anlegen", category: "stammdaten", handler: "address", toolName: "openxe-create-delivery-address" },
   { action: "edit-delivery-address", label: "Lieferadresse bearbeiten", category: "stammdaten", handler: "address", toolName: "openxe-edit-delivery-address" },
   { action: "delete-delivery-address", label: "Lieferadresse loeschen", category: "stammdaten", handler: "address", toolName: "openxe-delete-delivery-address" },
   { action: "list-categories", label: "Artikelkategorien [+Smart Filter]", category: "stammdaten", handler: "read", toolName: "openxe-list-categories" },
+  { action: "create-category", label: "Artikelkategorie anlegen (bezeichnung Pflicht; optional parent, projekt, next_nummer)", category: "stammdaten", handler: "article", toolName: "openxe-create-category" },
+  { action: "edit-category", label: "Artikelkategorie bearbeiten (id Pflicht; optional bezeichnung, parent, projekt)", category: "stammdaten", handler: "article", toolName: "openxe-edit-category" },
+  { action: "list-properties", label: "Artikeleigenschaften auflisten (Filter: artikel, name, typ, projekt)", category: "stammdaten", handler: "article", toolName: "openxe-list-properties" },
+  { action: "create-property", label: "Artikeleigenschaft anlegen (name Pflicht, z.B. 'Farbe', 'Material')", category: "stammdaten", handler: "article", toolName: "openxe-create-property" },
+  { action: "edit-property", label: "Artikeleigenschaft bearbeiten (id Pflicht)", category: "stammdaten", handler: "article", toolName: "openxe-edit-property" },
+  { action: "list-property-values", label: "Eigenschaftswerte eines Artikels auflisten (Filter: artikel, artikeleigenschaften, wert)", category: "stammdaten", handler: "article", toolName: "openxe-list-property-values" },
+  { action: "set-property-value", label: "Eigenschaftswert an einem Artikel setzen (artikel, wert + artikeleigenschaften oder eigenschaft_name)", category: "stammdaten", handler: "article", toolName: "openxe-set-property-value" },
+  { action: "list-article-shop-categories", label: "Shopkategorie-Zuordnungen im Artikelbaum auflisten (Filter: artikel, kategorie, haupt; loest Namen & Pfad auf)", category: "stammdaten", handler: "article", toolName: "openxe-list-article-shop-categories" },
+  { action: "set-article-shop-categories", label: "Mehrfach-Shopkategorien im Artikelbaum am Artikel setzen (artikel, kategorien [IDs/Namen], optional hauptkategorie, replace, autoCreate)", category: "stammdaten", handler: "article", toolName: "openxe-set-article-shop-categories" },
+  { action: "remove-article-shop-category", label: "Shopkategorie-Zuordnung im Artikelbaum entfernen (id oder artikel+kategorie)", category: "stammdaten", handler: "article", toolName: "openxe-remove-article-shop-category" },
+  { action: "list-article-onlineshops", label: "Onlineshop-Zuordnungen eines Artikels auflisten (Reiter Onlineshop; Filter: artikel, shop, aktiv)", category: "stammdaten", handler: "article", toolName: "openxe-list-article-onlineshops" },
+  { action: "set-article-onlineshop", label: "Artikel einem Onlineshop zuordnen/aktualisieren/entfernen (artikel, shop, aktiv, remove)", category: "stammdaten", handler: "article", toolName: "openxe-set-article-onlineshop" },
   { action: "list-shipping", label: "Versandarten [+Smart Filter]", category: "stammdaten", handler: "read", toolName: "openxe-list-shipping-methods" },
   { action: "list-files", label: "Dateien/Anhaenge auflisten [+Smart Filter]", category: "stammdaten", handler: "read", toolName: "openxe-list-files" },
 
@@ -103,6 +121,7 @@ const ACTION_REGISTRY: ActionEntry[] = [
   { action: "report-stock", label: "Lagerbestand / Nachbestellbedarf / Lagerwert", category: "berichte", handler: "report", toolName: "openxe-report-stock" },
   { action: "report-procurement", label: "Beschaffungsbericht (Volumen/Lieferant, offene Bestellungen)", category: "berichte", handler: "report", toolName: "openxe-report-procurement" },
   { action: "report-period-comparison", label: "Periodenvergleich (aktuell vs. Vorperiode)", category: "berichte", handler: "report", toolName: "openxe-report-period-comparison" },
+  { action: "report-dummy-articles", label: "Dummy-Artikel-Auswertung (Nr. 100000 nach Bezeichnung, Umsatz, Haeufigkeit & Stammartikel-Kandidaten)", category: "berichte", handler: "report", toolName: "openxe-report-dummy-articles" },
 
   // === Shop / Sonstiges ===
   { action: "list-subscriptions", label: "Abo-Artikel auflisten [+Smart Filter] (Filter: adresse, artikel, gruppe, projekt, bezeichnung)", category: "shop", handler: "subscription", toolName: "openxe-list-subscriptions" },
@@ -236,7 +255,8 @@ const CATEGORY_ORDER: Category[] = ["stammdaten", "belege", "beschaffung", "beri
 
 export function handleDiscover(
   args: Record<string, unknown>,
-  sessionId?: string
+  sessionId?: string,
+  policy?: AccessPolicy
 ): ToolResult {
   const { category } = DiscoverInput.parse(args);
   const callCount = getDiscoverCallCount(sessionId, category);
@@ -264,11 +284,23 @@ export function handleDiscover(
   }
 
   const categories = category === "alle" ? CATEGORY_ORDER : [category as Category];
+  const visibleEntries = policy?.isRestricted
+    ? ACTION_REGISTRY.filter((e) => policy.isActionAllowed(e.action))
+    : ACTION_REGISTRY;
 
   const lines: string[] = [];
 
+  if (policy?.isRestricted) {
+    lines.push(`=== Aktiver Zugriffs-Scope: ${policy.describe()} ===`);
+    if (policy.allowedUploadObjektTypes) {
+      lines.push(`Hinweis: upload-file ist auf objekt_typ=[${[...policy.allowedUploadObjektTypes].join(", ")}] beschraenkt.`);
+    }
+    lines.push("");
+  }
+
   // Smart Filter documentation (shown at top for "alle" or when list categories are included)
-  if (category === "alle" || ["stammdaten", "belege", "beschaffung"].includes(category as string)) {
+  const hasListAction = visibleEntries.some((e) => e.action.startsWith("list-"));
+  if (hasListAction && (category === "alle" || ["stammdaten", "belege", "beschaffung"].includes(category as string))) {
     lines.push("=== Smart Filter (verfuegbar auf allen list-* Aktionen) ===");
     lines.push('where         Client-seitige Filter: {plz: {startsWith: "2"}}, {email: {empty: true}}, {name: {contains: "Mueller"}}');
     lines.push("              Operatoren: equals, contains, startsWith, endsWith, gt, lt, gte, lte, range, empty, notEmpty, in, containsAny, containsAll");
@@ -292,7 +324,7 @@ export function handleDiscover(
   }
 
   for (const cat of categories) {
-    const entries = ACTION_REGISTRY.filter((e) => e.category === cat);
+    const entries = visibleEntries.filter((e) => e.category === cat);
     if (entries.length === 0) continue;
 
     lines.push(`=== ${CATEGORY_LABELS[cat]} ===`);
@@ -305,7 +337,7 @@ export function handleDiscover(
 
   lines.push("Nutze openxe mit action=<name> und params={...} um eine Aktion auszufuehren.");
 
-  if (category === "alle") {
+  if (category === "alle" && !policy?.isRestricted) {
     lines.push("");
     lines.push("=== Beispiel-Workflows ===");
     lines.push('Kunden suchen: openxe action=list-addresses params={where:{name:{contains:"Mueller"}}}');
@@ -365,53 +397,109 @@ export const ROUTER_TOOL_DEFINITION: ToolDefinition = {
 
 export async function handleRouter(
   args: Record<string, unknown>,
-  client: OpenXEClient
+  client: OpenXEClient,
+  policy?: AccessPolicy
 ): Promise<ToolResult> {
-  const { action, params } = RouterInput.parse(args);
+  let action: string;
+  let params: Record<string, unknown>;
+  try {
+    ({ action, params } = RouterInput.parse(args));
+  } catch (err) {
+    if (err instanceof z.ZodError) return formatZodErrorResult("openxe", err);
+    throw err;
+  }
 
   const entry = ACTION_MAP.get(action);
   if (!entry) {
-    const available = ACTION_REGISTRY.map((e) => e.action).join(", ");
+    const allowedList = policy?.isRestricted
+      ? ACTION_REGISTRY.filter((e) => policy.isActionAllowed(e.action)).map((e) => e.action)
+      : ACTION_REGISTRY.map((e) => e.action);
     return {
       content: [
         {
           type: "text",
-          text: `Unbekannte Aktion: "${action}". Verfuegbare Aktionen: ${available}`,
+          text: `Unbekannte Aktion: "${action}". Verfuegbare Aktionen: ${allowedList.join(", ")}`,
         },
       ],
       isError: true,
     };
   }
 
-  // Dispatch to the appropriate handler
-  switch (entry.handler) {
-    case "read":
-      return handleReadTool(entry.toolName, params, client);
-    case "document-read":
-      return handleDocumentReadTool(entry.toolName, params, client);
-    case "document":
-      return handleDocumentTool(entry.toolName, params, client);
-    case "address":
-      return handleAddressTool(entry.toolName, params, client);
-    case "subscription":
-      return handleSubscriptionTool(entry.toolName, params, client);
-    case "time":
-      return handleTimeTool(entry.toolName, params, client);
-    case "business-query":
-      return handleBusinessQueryTool({ preset: action.replace(/^bq-/, ""), ...params }, client);
-    case "batch-pdf":
-      return handleBatchPDFTool(entry.toolName, params, client);
-    case "dashboard":
-      return handleDashboardTool(entry.toolName, params, client);
-    case "procurement":
-      return handleProcurementTool(entry.toolName, params, client);
-    case "report":
-      return handleReportTool(entry.toolName, params, client);
-    default:
+  if (policy?.isRestricted && !policy.isActionAllowed(entry.action)) {
+    const allowedList = ACTION_REGISTRY.filter((e) => policy.isActionAllowed(e.action)).map(
+      (e) => e.action
+    );
+    return {
+      content: [
+        {
+          type: "text",
+          text:
+            `Blockiert: Aktion "${entry.action}" ist im aktiven Scope (${policy.describe()}) nicht erlaubt. ` +
+            `Erlaubte Aktionen: ${allowedList.join(", ")}`,
+        },
+      ],
+      isError: true,
+    };
+  }
+
+  if (entry.action === "upload-file" && policy?.allowedUploadObjektTypes) {
+    const objektTyp = String(params?.objekt_typ ?? "").trim().toLowerCase();
+    if (!policy.allowedUploadObjektTypes.has(objektTyp)) {
       return {
-        content: [{ type: "text", text: `Internal error: unknown handler "${entry.handler}"` }],
+        content: [
+          {
+            type: "text",
+            text:
+              `Blockiert: upload-file mit objekt_typ="${objektTyp}" ist im aktiven Scope (${policy.describe()}) nicht erlaubt. ` +
+              `Erlaubt: ${[...policy.allowedUploadObjektTypes].join(", ")}.`,
+          },
+        ],
         isError: true,
       };
+    }
+  }
+
+  // Dispatch to the appropriate handler. ZodError from a handler's input
+  // parse is returned as a correction message (isError result) instead of
+  // bubbling to the MCP SDK as a raw -32603 protocol error — local LLMs need
+  // actionable feedback to fix their parameters and retry.
+  try {
+    switch (entry.handler) {
+      case "read":
+        return await handleReadTool(entry.toolName, params, client);
+      case "document-read":
+        return await handleDocumentReadTool(entry.toolName, params, client);
+      case "document":
+        return await handleDocumentTool(entry.toolName, params, client);
+      case "address":
+        return await handleAddressTool(entry.toolName, params, client);
+      case "article":
+        return await handleArticleTool(entry.toolName, params, client);
+      case "subscription":
+        return await handleSubscriptionTool(entry.toolName, params, client);
+      case "time":
+        return await handleTimeTool(entry.toolName, params, client);
+      case "business-query":
+        return await handleBusinessQueryTool({ preset: action.replace(/^bq-/, ""), ...params }, client);
+      case "batch-pdf":
+        return await handleBatchPDFTool(entry.toolName, params, client);
+      case "dashboard":
+        return await handleDashboardTool(entry.toolName, params, client);
+      case "procurement":
+        return await handleProcurementTool(entry.toolName, params, client);
+      case "report":
+        return await handleReportTool(entry.toolName, params, client);
+      default:
+        return {
+          content: [{ type: "text", text: `Internal error: unknown handler "${entry.handler}"` }],
+          isError: true,
+        };
+    }
+  } catch (err) {
+    if (err instanceof z.ZodError) {
+      return formatZodErrorResult(action, err);
+    }
+    throw err;
   }
 }
 
