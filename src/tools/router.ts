@@ -79,6 +79,7 @@ const ACTION_REGISTRY: ActionEntry[] = [
   { action: "list-shipping", label: "Versandarten [+Smart Filter]", category: "stammdaten", handler: "read", toolName: "openxe-list-shipping-methods" },
   { action: "list-files", label: "Dateien/Anhaenge auflisten [+Smart Filter]", category: "stammdaten", handler: "read", toolName: "openxe-list-files" },
 
+  { action: "correct-stock", label: "Lagerbestand absolut korrigieren / Inventur ohne Beleg (id oder nummer + menge >= 0, optional lager_platz, grund; Batch via positionen=[...]; dry_run Standard true = nur Vorschau, dry_run=false bucht)", category: "stammdaten", handler: "article", toolName: "openxe-correct-stock" },
   { action: "edit-sales-price-validity", label: "Verkaufspreis-Gueltigkeitsende aendern (id=Preis-ID; gueltig_bis: optional, YYYY-MM-DD oder Standard null fuer unbefristet; kein Preisbetrag)", category: "stammdaten", handler: "article", toolName: "openxe-edit-sales-price-validity" },
 
   // === Belege ===

@@ -33,6 +33,10 @@
 - **Post-Error-Verify (OpenXE Issue #18)**: OpenXE 7499 ist ein False Negative — der Beleg wird VOR dem Fehler persistiert (keine Transaktion). Nach jedem `OpenXEApiError` auf create wird verifiziert (`GET /v1/belege/{path}` nach kundennummer + 5-Min-Fenster) und ein definitives Outcome zurueckgegeben (created/none/unknown) — NIE ein plain-retryable Fehler. Verhindert die Duplikat-Kaskade.
 - Server-Fix (Transaktion + Trace-Log) ist als OpenXE-Issue #18 dokumentiert, NICHT im MCP behebbar.
 
+## Lagerkorrektur (correct-stock)
+- `openxe-correct-stock` / Router `correct-stock` -> Legacy `ArtikelLagerKorrektur` (OpenXE-Fork, Branch `feature/api-lagerkorrektur`); braucht Recht `standard_artikellagerkorrektur` am API-Account (wird serverseitig auch auf der Digest-Route geprueft)
+- Absolute Menge, `dry_run` Default true, Batch via `positionen` (sequenziell, Einzelfehler brechen nicht ab, Duplikate werden nicht ausgefuehrt); `menge` leer/null/bool wird abgelehnt statt 0
+
 ## Wichtige Regeln
 - Keine Credentials in Code oder Skill-Dateien hardcoden
 - `.env.example` aktuell halten wenn neue Env-Vars dazukommen

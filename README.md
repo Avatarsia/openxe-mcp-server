@@ -26,6 +26,16 @@ Beispiel: `{"id":42,"gueltig_bis":"2026-12-31"}`. Der Server benoetigt
 weitergereicht. Schreibzugriff ueber Scope `articles`, im Modus `readonly` gesperrt.
 Fuer Preisbetraege bleibt `openxe-edit-article-price` zustaendig.
 
+`openxe-correct-stock` (Router: `correct-stock`) setzt den Lagerbestand eines
+Lagerartikels absolut (Inventur) ohne Beleg: `{"nummer":"100003","menge":12,"grund":"Inventur 27.11.2026"}`
+oder als Batch `{"positionen":[{"nummer":"A","menge":0},{"id":31,"menge":"2,5","lager_platz":"A1"}]}`.
+`dry_run` ist standardmaessig `true` (nur Vorschau); erst `dry_run=false` bucht die Differenz
+als Ein-/Auslagerung mit Grund in `lager_bewegung`. Ohne `lager_platz` wird der einzige Platz
+mit Bestand bzw. der Standard-Lagerplatz genommen, bei mehreren Plaetzen gibt es einen Fehler.
+Benoetigt die OpenXE-Legacy-Aktion `ArtikelLagerKorrektur` (Branch `feature/api-lagerkorrektur`)
+und das Recht `standard_artikellagerkorrektur` am API-Account. Im Modus `readonly` gesperrt,
+nicht Teil eines Scopes (bei Scopes nur via `OPENXE_ALLOWED_ACTIONS=correct-stock`).
+
 ## Voraussetzungen
 
 - **Node.js** Version 20 oder neuer ([Download](https://nodejs.org/))

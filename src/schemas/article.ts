@@ -11,6 +11,94 @@ export const SalesPriceValidityEditInput = z.object({
     .describe("Gueltigkeitsende YYYY-MM-DD; Ohne Angabe oder bei null unbefristet (SQL 0000-00-00)."),
 });
 
+// --- Lagerbestand absolut korrigieren (Inventur) ---
+
+/** Absolute Zielmenge: Zahl oder Zahl-String ("2,5" erlaubt). Leer/null/bool werden abgelehnt statt 0. */
+const StockQuantity = z.preprocess(
+  (v) => {
+    if (typeof v !== "string") return v;
+    const s = v.trim().replace(",", ".");
+    return /^\d+(\.\d+)?$/.test(s) ? Number(s) : v;
+  },
+  z
+    .number({ invalid_type_error: "menge muss eine Zahl >= 0 sein (z.B. 12 oder 2.5)" })
+    .finite()
+    .min(0, "menge darf nicht negativ sein")
+    .max(9999999999)
+    .refine(
+      (n) => Math.abs(n * 10000 - Math.round(n * 10000)) < 1e-6,
+      "menge darf hoechstens 4 Nachkommastellen haben"
+    )
+);
+
+/** Zahl oder String zu getrimmtem, nicht-leerem String (Artikelnummer, Lagerplatz). */
+const NonEmptyText = z.preprocess(
+  (v) => (typeof v === "number" && Number.isFinite(v) ? String(v) : v),
+  z.string().trim().min(1)
+);
+
+const CoerceBoolean = z.preprocess((v) => {
+  if (v === "true" || v === "1" || v === 1) return true;
+  if (v === "false" || v === "0" || v === 0) return false;
+  return v;
+}, z.boolean());
+
+const StockCorrectionFields = {
+  id: z.coerce.number().int().positive().max(2147483647).optional().describe("Artikel-ID (alternativ zu nummer)"),
+  nummer: NonEmptyText.optional().describe("Artikelnummer (alternativ zu id)"),
+  lager_platz: NonEmptyText.optional().describe(
+    "Lagerplatz (Kurzbezeichnung oder ID). Ohne Angabe: der einzige Platz mit Bestand, bei keinem Bestand der Standard-Lagerplatz; bei Bestand auf mehreren Plaetzen Fehler"
+  ),
+  grund: z.string().trim().max(200).optional().describe("Grund fuer die Lagerbewegung, z.B. 'Inventur 27.11.2026'"),
+};
+
+export const StockCorrectionPosition = z
+  .object({
+    ...StockCorrectionFields,
+    menge: StockQuantity.describe("Neuer absoluter Bestand auf dem Lagerplatz (>= 0, max. 4 Nachkommastellen)"),
+  })
+  .refine((p) => p.id !== undefined || p.nummer !== undefined, {
+    message: "id oder nummer ist erforderlich",
+    path: ["nummer"],
+  });
+
+export const StockCorrectionInput = z
+  .object({
+    ...StockCorrectionFields,
+    menge: StockQuantity.optional().describe(
+      "Neuer absoluter Bestand (Einzelposition; >= 0, Dezimal erlaubt fuer Meterware)"
+    ),
+    positionen: z
+      .array(StockCorrectionPosition)
+      .min(1)
+      .max(500)
+      .optional()
+      .describe("Liste von Positionen fuer Inventur-Batch [{nummer|id, menge, lager_platz?, grund?}]"),
+    dry_run: CoerceBoolean.default(true).describe(
+      "true (Standard) = nur Vorschau ohne Buchung; false = Differenz wirklich buchen"
+    ),
+  })
+  .superRefine((v, ctx) => {
+    if (v.positionen) {
+      for (const key of ["id", "nummer", "menge", "lager_platz"] as const) {
+        if (v[key] !== undefined) {
+          ctx.addIssue({
+            code: z.ZodIssueCode.custom,
+            path: [key],
+            message: `${key} nicht zusammen mit positionen angeben (in die Position verschieben)`,
+          });
+        }
+      }
+      return;
+    }
+    if (v.id === undefined && v.nummer === undefined) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["nummer"], message: "id oder nummer (oder positionen) ist erforderlich" });
+    }
+    if (v.menge === undefined) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["menge"], message: "menge ist erforderlich" });
+    }
+  });
+
 const CoerceBinaryFlag = z.preprocess(
   (v) => {
     if (v === true || v === "true") return 1;

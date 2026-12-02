@@ -18,6 +18,8 @@ import {
   ArticleShopCategoryRemoveInput,
   ArticleOnlineShopListInput,
   ArticleOnlineShopSetInput,
+  StockCorrectionInput,
+  StockCorrectionPosition,
 } from "../schemas/article.js";
 
 interface ToolDefinition {
@@ -504,6 +506,96 @@ async function applyPricesIfRequested(
   }
 }
 
+// --- Stock correction (Inventur) ---
+
+type StockCorrectionPositionInput = z.infer<typeof StockCorrectionPosition>;
+
+/** Flat Legacy-Payload fuer ArtikelLagerKorrektur (legacyPost wrapt in {data: ...}). */
+export function buildStockCorrectionPayload(
+  position: StockCorrectionPositionInput,
+  defaultGrund: string | undefined,
+  dryRun: boolean
+): Record<string, unknown> {
+  const payload: Record<string, unknown> = {};
+  if (position.id !== undefined) payload.id = position.id;
+  if (position.nummer !== undefined) payload.nummer = position.nummer;
+  payload.menge = position.menge;
+  if (position.lager_platz !== undefined) payload.lager_platz = position.lager_platz;
+  const grund = position.grund || defaultGrund;
+  if (grund) payload.grund = grund;
+  payload.dry_run = dryRun ? 1 : 0;
+  return payload;
+}
+
+function describeStockCorrectionError(err: unknown): string {
+  if (err instanceof OpenXEApiError) {
+    if (err.httpCode === 401 || err.httpCode === 403) {
+      return `${err.message} - der OpenXE-API-Account braucht das Recht standard_artikellagerkorrektur.`;
+    }
+    if (err.httpCode >= 500 || err.code === 7499) {
+      return `${err.message} - pruefe, ob die Legacy-Aktion ArtikelLagerKorrektur auf dem OpenXE-Server eingespielt ist.`;
+    }
+    return err.message;
+  }
+  return err instanceof Error ? err.message : String(err);
+}
+
+async function correctStock(args: Record<string, unknown>, client: OpenXEClient): Promise<ToolResult> {
+  const parsed = StockCorrectionInput.parse(args);
+  const positions: StockCorrectionPositionInput[] = parsed.positionen ?? [
+    {
+      id: parsed.id,
+      nummer: parsed.nummer,
+      menge: parsed.menge as number,
+      lager_platz: parsed.lager_platz,
+      grund: parsed.grund,
+    },
+  ];
+
+  const results: Array<Record<string, unknown>> = [];
+  const seen = new Set<string>();
+  for (const [index, position] of positions.entries()) {
+    const ref = {
+      ...(position.id !== undefined ? { id: position.id } : {}),
+      ...(position.nummer !== undefined ? { nummer: position.nummer } : {}),
+      ...(position.lager_platz !== undefined ? { lager_platz: position.lager_platz } : {}),
+      menge: position.menge,
+    };
+    const key = `${position.id ?? ""}|${position.nummer ?? ""}|${position.lager_platz ?? ""}`;
+    if (seen.has(key)) {
+      results.push({ index, ok: false, ...ref, error: "Doppelte Position (gleicher Artikel und Lagerplatz) - nicht ausgefuehrt" });
+      continue;
+    }
+    seen.add(key);
+
+    try {
+      const res = await client.legacyPost<Record<string, unknown>>(
+        "ArtikelLagerKorrektur",
+        buildStockCorrectionPayload(position, parsed.grund, parsed.dry_run)
+      );
+      const data = res.data && typeof res.data === "object" ? res.data : {};
+      results.push({ index, ok: true, ...data });
+    } catch (err) {
+      results.push({ index, ok: false, ...ref, error: describeStockCorrectionError(err) });
+    }
+  }
+
+  const okCount = results.filter((r) => r.ok === true).length;
+  const failed = results.length - okCount;
+  const summary = {
+    dry_run: parsed.dry_run,
+    ...(parsed.dry_run ? { hinweis: "Vorschau - nichts gebucht. Mit dry_run=false wirklich buchen." } : {}),
+    positionen: results.length,
+    ok: okCount,
+    fehler: failed,
+    ergebnisse: results,
+  };
+  return {
+    isError: okCount === 0,
+    content: [{ type: "text", text: JSON.stringify(summary, null, 2) }],
+  };
+}
+
 /** Extract only valid `artikel` DB columns from normalized input. */
 function pickDbArticleFields(input: Record<string, unknown>): Record<string, unknown> {
   const dbFields: Record<string, unknown> = {};
@@ -558,6 +650,18 @@ export const ARTICLE_TOOL_DEFINITIONS: ToolDefinition[] = [
       "Fuer mehrere Staffeln: verkaufspreise=[{ab_menge, preis|preis_brutto, waehrung, kundennummer?, gruppe?}] und einkaufspreise=[{ab_menge, preis|preis_brutto, lieferantennummer, bestellnummer?}].",
     inputSchema: zodToJsonSchema(PriceEditInput) as Record<string, unknown>,
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+  },
+  {
+    name: "openxe-correct-stock",
+    description:
+      "Lagerbestand eines Lagerartikels absolut korrigieren (Inventur) ohne Beleg (Legacy API ArtikelLagerKorrektur). " +
+      "Bucht die Differenz als Ein-/Auslagerung mit Grund in die Lagerbewegung; Reservierungen bleiben unberuehrt. " +
+      "Einzelposition: id oder nummer + menge (absolut, >= 0, Dezimal fuer Meterware, auch 0), optional lager_platz (Kurzbezeichnung oder ID), grund. " +
+      "Batch: positionen=[{nummer|id, menge, lager_platz?, grund?}] - Fehler einer Position brechen den Batch nicht ab. " +
+      "Ohne lager_platz: einziger Platz mit Bestand, sonst Standard-Lagerplatz; bei Bestand auf mehreren Plaetzen Fehler. " +
+      "dry_run ist standardmaessig true (nur Vorschau) - erst nach Pruefung mit dry_run=false buchen. Nur fuer Artikel mit lagerartikel=1 ohne Chargen/MHD/Seriennummern.",
+    inputSchema: zodToJsonSchema(StockCorrectionInput) as Record<string, unknown>,
+    annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false },
   },
   {
     name: "openxe-create-category",
@@ -726,6 +830,8 @@ export async function handleArticleTool(
   client: OpenXEClient
 ): Promise<ToolResult> {
   switch (toolName) {
+    case "openxe-correct-stock":
+      return correctStock(args, client);
     case "openxe-edit-sales-price-validity": {
       const parsed = SalesPriceValidityEditInput.parse(args);
       const result = await client.put(`/v1/verkaufspreise/${parsed.id}/gueltigkeit`, {
