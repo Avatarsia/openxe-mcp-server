@@ -16,6 +16,16 @@ Dieser Server verbindet dein OpenXE ERP-System mit lokalen KI-Assistenten wie LM
 - *"Welche Rechnungen sind ueberfaellig?"*
 - *"Erstelle eine Bestellung bei Lieferant Mueller fuer 100 Schrauben"*
 
+`openxe-edit-sales-price-validity` (Router: `edit-sales-price-validity`) aendert nur das
+Gueltigkeitsende eines bestehenden Verkaufspreises: `id` ist die **Preis-ID**, nicht
+die Artikel-ID. `gueltig_bis` ist optional und standardmaessig `null` (unbefristet).
+Ein explizites Datum muss ein echter Kalendertag von `1000-01-01`
+bis `9999-12-31` sein (auch vergangen). OpenXE speichert `null` als `0000-00-00`.
+Beispiel: `{"id":42,"gueltig_bis":"2026-12-31"}`. Der Server benoetigt
+`PUT /v1/verkaufspreise/{id}/gueltigkeit`; API-Fehler werden ohne Legacy-Import
+weitergereicht. Schreibzugriff ueber Scope `articles`, im Modus `readonly` gesperrt.
+Fuer Preisbetraege bleibt `openxe-edit-article-price` zustaendig.
+
 ## Voraussetzungen
 
 - **Node.js** Version 20 oder neuer ([Download](https://nodejs.org/))

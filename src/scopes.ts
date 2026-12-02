@@ -96,6 +96,7 @@ export const SCOPE_DEFINITIONS: Record<ScopeName, ScopeDefinition> = {
       "create-article",
       "edit-article",
       "edit-article-price",
+      "edit-sales-price-validity",
       "list-categories",
       "create-category",
       "edit-category",

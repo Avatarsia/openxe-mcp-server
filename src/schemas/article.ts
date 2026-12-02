@@ -1,6 +1,16 @@
 import { z } from "zod";
 import { PaginationParams, SortDirection, BinaryFlag } from "./common.js";
 
+export const SalesPriceValidityEditInput = z.object({
+  id: z.number().int().positive().max(2147483647).describe("Verkaufspreis-ID (nicht Artikel-ID)"),
+  gueltig_bis: z.string().regex(/^[1-9][0-9]{3}-[0-9]{2}-[0-9]{2}$/).refine((value) => {
+    const [year, month, day] = value.split("-").map(Number);
+    const date = new Date(Date.UTC(year, month - 1, day));
+    return date.getUTCFullYear() === year && date.getUTCMonth() === month - 1 && date.getUTCDate() === day;
+  }, "Echter Kalendertag zwischen 1000-01-01 und 9999-12-31 erforderlich").nullable().default(null)
+    .describe("Gueltigkeitsende YYYY-MM-DD; Ohne Angabe oder bei null unbefristet (SQL 0000-00-00)."),
+});
+
 const CoerceBinaryFlag = z.preprocess(
   (v) => {
     if (v === true || v === "true") return 1;

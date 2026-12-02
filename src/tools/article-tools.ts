@@ -5,6 +5,7 @@ import {
   ArticleCreateInput,
   ArticleEditInput,
   PriceEditInput,
+  SalesPriceValidityEditInput,
   CategoryCreateInput,
   CategoryEditInput,
   PropertyListInput,
@@ -543,6 +544,12 @@ export const ARTICLE_TOOL_DEFINITIONS: ToolDefinition[] = [
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
   },
   {
+    name: "openxe-edit-sales-price-validity",
+    description: "Nur das Gueltigkeitsende einer bestehenden Verkaufspreis-ID aendern (PUT /v1/verkaufspreise/{id}/gueltigkeit). gueltig_bis: optionaler Kalendertag YYYY-MM-DD (1000-9999, auch vergangen); Standard null fuer unbefristet. Keine Betragsaenderung, kein Legacy-Fallback.",
+    inputSchema: zodToJsonSchema(SalesPriceValidityEditInput) as Record<string, unknown>,
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true },
+  },
+  {
     name: "openxe-edit-article-price",
     description:
       "Verkaufs- und Einkaufspreise (inkl. Staffelpreise) fuer einen Artikel setzen (Legacy API PreiseEdit). " +
@@ -719,6 +726,13 @@ export async function handleArticleTool(
   client: OpenXEClient
 ): Promise<ToolResult> {
   switch (toolName) {
+    case "openxe-edit-sales-price-validity": {
+      const parsed = SalesPriceValidityEditInput.parse(args);
+      const result = await client.put(`/v1/verkaufspreise/${parsed.id}/gueltigkeit`, {
+        gueltig_bis: parsed.gueltig_bis,
+      });
+      return { content: [{ type: "text", text: JSON.stringify(result.data, null, 2) }] };
+    }
     case "openxe-create-article": {
       const normalized = normalizeArticleFields(args);
       const deleteBlock = checkNoHardDelete(normalized);
