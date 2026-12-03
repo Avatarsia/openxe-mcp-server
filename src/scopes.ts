@@ -59,6 +59,8 @@ export const READONLY_ACTIONS: readonly string[] = [
   "get-purchase-order",
   "list-subscriptions",
   "get-subscription",
+  "shop-status",
+  "shop-statistics",
   "list-time-entries",
   "clock-status",
   "clock-summary",

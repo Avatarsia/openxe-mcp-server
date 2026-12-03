@@ -14,6 +14,7 @@ import { handleBatchPDFTool } from "./batch-pdf-tools.js";
 import { handleDashboardTool } from "./dashboard-tools.js";
 import { handleProcurementTool } from "./procurement-tools.js";
 import { handleReportTool } from "./report-tools.js";
+import { handleShopTool } from "./shop-tools.js";
 import { BUSINESS_PRESETS } from "../utils/smart-filters.js";
 import type { AccessPolicy } from "../scopes.js";
 
@@ -45,7 +46,7 @@ interface ActionEntry {
   action: string;
   label: string;
   category: Category;
-  handler: "read" | "document-read" | "document" | "address" | "article" | "subscription" | "time" | "business-query" | "batch-pdf" | "dashboard" | "procurement" | "report";
+  handler: "read" | "document-read" | "document" | "address" | "article" | "subscription" | "time" | "business-query" | "batch-pdf" | "dashboard" | "procurement" | "report" | "shop";
   toolName: string; // original openxe-* tool name
 }
 
@@ -136,6 +137,11 @@ const ACTION_REGISTRY: ActionEntry[] = [
   { action: "create-tracking", label: "Trackingnummer anlegen", category: "shop", handler: "subscription", toolName: "openxe-create-tracking" },
   { action: "create-resubmission", label: "Wiedervorlage/Aufgabe anlegen", category: "shop", handler: "subscription", toolName: "openxe-create-resubmission" },
   { action: "upload-file", label: "Datei hochladen (an Auftrag/Kunde/Artikel etc. anhaengen)", category: "shop", handler: "subscription", toolName: "openxe-upload-file" },
+  { action: "shop-status", label: "Onlineshop-Status (verbunden? + Verbindungstest; Shop = der mit dem API-Account verknuepfte, kein Shop-Parameter)", category: "shop", handler: "shop", toolName: "openxe-shop-status" },
+  { action: "shop-statistics", label: "Onlineshop-Kennzahlen (Auftraege offen/im Versand, Pakete, Umsatz/DB heute/gestern)", category: "shop", handler: "shop", toolName: "openxe-shop-statistics" },
+  { action: "shop-push-article", label: "SCHREIBT IM SHOP: Artikel an Onlineshop uebertragen (articlenumber; Matrix-Elternartikel inkl. Varianten als Variationen, wenn 'Varianten uebertragen' im Shop aktiv)", category: "shop", handler: "shop", toolName: "openxe-shop-push-article" },
+  { action: "shop-sync-stock", label: "SCHREIBT IM SHOP: Lagerbestand eines Artikels an den Shop senden (articlenumber; Varianten einzeln)", category: "shop", handler: "shop", toolName: "openxe-shop-sync-stock" },
+  { action: "shop-import-order", label: "SCHREIBT: einzelne Shop-Bestellung nach OpenXE importieren (ordernumber; legt Auftrag an, meldet Status an Shop)", category: "shop", handler: "shop", toolName: "openxe-shop-import-order" },
 
   // === Zeiterfassung ===
   { action: "clock-status", label: "Stechuhr-Status abfragen (ein-/ausgestempelt)", category: "zeiterfassung", handler: "time", toolName: "openxe-clock-status" },
@@ -492,6 +498,8 @@ export async function handleRouter(
         return await handleProcurementTool(entry.toolName, params, client);
       case "report":
         return await handleReportTool(entry.toolName, params, client);
+      case "shop":
+        return await handleShopTool(entry.toolName, params, client);
       default:
         return {
           content: [{ type: "text", text: `Internal error: unknown handler "${entry.handler}"` }],

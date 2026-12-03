@@ -188,6 +188,7 @@ Starte deinen KI-Assistenten und frage: *"Zeig mir alle Artikel"*. Wenn Daten ko
 | **Dashboard** | 11 KPIs (Umsatz, Auftraege, Kunden, Lager, Einkauf) | -- | -- |
 | **Berichte** | 5 Reports (Umsatz, Offene Posten, Lager, Beschaffung, Periodenvergleich) | -- | -- |
 | **PDF** | Einzeln oder bis zu 20 auf einmal | -- | -- |
+| **Onlineshop** (`/shopimport`) | Status, Kennzahlen | Artikel uebertragen (inkl. Matrix-Varianten), Lager je Artikel senden, Einzelbestellung importieren | -- |
 
 ### Smart Filters
 
@@ -426,6 +427,7 @@ Verifizierte Dokumentation im Verzeichnis `docs/api-reference/`:
 | Report-Templates nicht via API erstellbar | Kein POST /v1/reports Endpoint ([#254](https://github.com/OpenXE-org/OpenXE/issues/254)) | JSON-Template lokal generieren, in UI importieren |
 | Protokoll fehlt bei API-Weiterfuehren | [#244](https://github.com/OpenXE-org/OpenXE/issues/244) | -- |
 | Datei-Upload ignoriert stichwoerter | [#245](https://github.com/OpenXE-org/OpenXE/issues/245), PR [#246](https://github.com/OpenXE-org/OpenXE/pull/246) | -- |
+| Shop-Tools: "Shop not found" | `/shopimport` waehlt den Shop ueber `shopexport.api_account_id` (kein Shop-ID-Parameter, ein Shop je API-Account) | API-Account des MCP dem Ziel-Shop zuordnen; Recht `communicate_with_shop` |
 | Tracking in falscher Tabelle | [#247](https://github.com/OpenXE-org/OpenXE/issues/247), PR [#248](https://github.com/OpenXE-org/OpenXE/pull/248) | -- |
 
 ## Lizenz

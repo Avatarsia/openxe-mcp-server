@@ -87,6 +87,10 @@ import {
   handleReportTool,
 } from "./tools/report-tools.js";
 import {
+  SHOP_TOOL_DEFINITIONS,
+  handleShopTool,
+} from "./tools/shop-tools.js";
+import {
   SETUP_TOOL_DEFINITION,
   handleSetupTool,
   type SetupContext,
@@ -396,6 +400,7 @@ async function main() {
     ...DASHBOARD_TOOL_DEFINITIONS,
     ...PROCUREMENT_TOOL_DEFINITIONS,
     ...REPORT_TOOL_DEFINITIONS,
+    ...SHOP_TOOL_DEFINITIONS,
     BUSINESS_QUERY_TOOL_DEFINITION,
     BATCH_PDF_TOOL_DEFINITION,
   ];
@@ -404,9 +409,13 @@ async function main() {
   const ARTICLE_READONLY_TOOLS = ARTICLE_TOOL_DEFINITIONS.filter(
     (t) => t.annotations?.readOnlyHint === true
   );
+  const SHOP_READONLY_TOOLS = SHOP_TOOL_DEFINITIONS.filter(
+    (t) => t.annotations?.readOnlyHint === true
+  );
   const READONLY_TOOLS = [
     ...READ_TOOL_DEFINITIONS,
     ...ARTICLE_READONLY_TOOLS,
+    ...SHOP_READONLY_TOOLS,
     ...DOCUMENT_READ_TOOL_DEFINITIONS,
     ...DASHBOARD_TOOL_DEFINITIONS,
     ...REPORT_TOOL_DEFINITIONS,
@@ -475,6 +484,9 @@ async function main() {
   );
   const reportToolNames = new Set(
     REPORT_TOOL_DEFINITIONS.map((t: { name: string }) => t.name)
+  );
+  const shopToolNames = new Set(
+    SHOP_TOOL_DEFINITIONS.map((t) => t.name)
   );
 
   // Build a set of tool names allowed in readonly mode for fast lookup
@@ -584,6 +596,9 @@ async function main() {
       }
       if (reportToolNames.has(name)) {
         return (await handleReportTool(name, toolArgs, client)) as ServerResult;
+      }
+      if (shopToolNames.has(name)) {
+        return (await handleShopTool(name, toolArgs, client)) as ServerResult;
       }
       if (name === "openxe-business-query") {
         return (await handleBusinessQueryTool(toolArgs, client)) as ServerResult;

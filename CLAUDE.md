@@ -37,6 +37,13 @@
 - `openxe-correct-stock` / Router `correct-stock` -> Legacy `ArtikelLagerKorrektur` (OpenXE-Fork, Branch `feature/api-lagerkorrektur`); braucht Recht `standard_artikellagerkorrektur` am API-Account (wird serverseitig auch auf der Digest-Route geprueft)
 - Absolute Menge, `dry_run` Default true, Batch via `positionen` (sequenziell, Einzelfehler brechen nicht ab, Duplikate werden nicht ausgefuehrt); `menge` leer/null/bool wird abgelehnt statt 0
 
+## Onlineshop (shop-tools, `/shopimport/*`)
+- Tools/Router-Actions: `shop-status`, `shop-statistics` (lesend, auch readonly), `shop-push-article`, `shop-sync-stock`, `shop-import-order` (schreibend). Kategorie `shop`
+- Legacy `ShopimportController`: Recht `communicate_with_shop`; Shop = `shopexport` mit `api_account_id` = MCP-API-Account (LIMIT 1, kein Shop-ID-Parameter). Ohne Verknuepfung: 404 "Shop not found"
+- Fehler kommen teils als HTTP 200 + `{success:false}` (sendResponse-Bug) — Body pruefen. GETs via `getRaw`, weil `client.get` 404 auf Nicht-ID-Pfaden zu `[]` macht
+- push-article: `success:true` = Export lief; WooCommerce-Einzelergebnis wird von der API verworfen. Ohne `artikelexport` im Shop nur Lagerexport
+- Bewusst nicht exponiert: auth (redundant zu status), articletoxentral (WooCommerce ohne ImportGetArticle), disconnect/reconnect, refund
+
 ## Wichtige Regeln
 - Keine Credentials in Code oder Skill-Dateien hardcoden
 - `.env.example` aktuell halten wenn neue Env-Vars dazukommen
