@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { zodToJsonSchema } from "zod-to-json-schema";
-import { OpenXEClient } from "../client/openxe-client.js";
+import { OpenXEClient, OpenXEApiError } from "../client/openxe-client.js";
 
 /*
  * Take articles out of an online shop or put them into it, by article number.
@@ -11,6 +11,7 @@ import { OpenXEClient } from "../client/openxe-client.js";
  * the shop list is always loaded before anything is written.
  */
 
+const PERMISSION_MISSING = 7421;
 const MAX_NUMBERS = 100;
 const HIDE_LIMIT_PER_RUN = 20;
 
@@ -190,7 +191,15 @@ export async function handleShopAssignmentTool(
   args: Record<string, unknown>,
   client: OpenXEClient
 ): Promise<ToolResult> {
-  const rawShops = async () => fetchRows(client, "/v1/onlineshops", { items: 100 });
+  const rawShops = async (): Promise<Row[]> => {
+    try {
+      return await fetchRows(client, "/v1/onlineshops", { items: 100 });
+    } catch (err) {
+      // Same explanation as for an empty list; other errors (login, connection) speak for themselves.
+      if (err instanceof OpenXEApiError && err.code === PERMISSION_MISSING) return [];
+      throw err;
+    }
+  };
 
   if (toolName === "openxe-list-shops") {
     const shops = await rawShops();

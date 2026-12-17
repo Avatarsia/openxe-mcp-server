@@ -9,6 +9,7 @@ An [MCP (Model Context Protocol)](https://modelcontextprotocol.io/) server that 
 - **Document editing:** Modify orders, invoices, quotes, delivery notes, credit memos after creation
 - **Expanded schemas:** waehrung, internebezeichnung, versandart, ustid, lieferantennummer fields on creation
 - **Procurement tools:** Purchase orders (create, edit, release, list with smart filters), purchase prices via `get-article` with `includeEinkaufspreise=true`, dashboard KPIs (open orders, monthly order volume)
+- **Shop assignment:** `list-shops`, `shop-remove-article`, `shop-add-article` take articles out of an online shop or put them into it by article number and shop ID or name; the next sync hides or publishes the product (needs `GET /v1/onlineshops` and the API permission `list_onlineshops`)
 - **Reports:** Revenue, Open Items, Aging Analysis, Stock Overview, Reorder Alerts, Stock Value, Procurement, Period Comparison
 - **HTTP Digest Auth** compatible with OpenXE's Xentral-API realm
 - **Verified** against a live OpenXE v1.12 instance

@@ -60,6 +60,14 @@ describe("shop assignment tools", () => {
     expect(result.content[0].text).toContain("list_onlineshops");
   });
 
+  it.each(["openxe-list-shops", REMOVE, ADD])("%s names the missing API permission", async (tool) => {
+    get.mockRejectedValue(new OpenXEApiError(7421, 401, "Api account has not needed permissions"));
+    const result = await run(tool, { nummern: ["100123"], shop: 2 });
+    expect(result.isError).toBe(true);
+    expect(result.content[0].text).toContain("list_onlineshops");
+    noWrites();
+  });
+
   describe("shop selection", () => {
     it("removes by shop name and reports the queued hide", async () => {
       const res = parse(await run(REMOVE, { nummern: ["100123"], shop: "woocommerce" }));
