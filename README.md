@@ -189,6 +189,15 @@ Starte deinen KI-Assistenten und frage: *"Zeig mir alle Artikel"*. Wenn Daten ko
 | **Berichte** | 5 Reports (Umsatz, Offene Posten, Lager, Beschaffung, Periodenvergleich) | -- | -- |
 | **PDF** | Einzeln oder bis zu 20 auf einmal | -- | -- |
 | **Onlineshop** (`/shopimport`) | Status, Kennzahlen | Artikel uebertragen (inkl. Matrix-Varianten), Lager je Artikel senden, Einzelbestellung importieren | -- |
+| **Shop-Zuordnung** (`/v1/onlineshops`, `/v1/artikel_onlineshops`) | `list-shops` | `shop-add-article`: in den Shop stellen | `shop-remove-article`: aus dem Shop nehmen (Produkt wird ausgeblendet, nicht geloescht) |
+
+**Artikel aus einem Onlineshop nehmen**, z.B. "Nimm 100123 und 100124 aus dem Shop Woocommerce":
+
+```json
+{"action": "shop-remove-article", "params": {"nummern": ["100123", "100124"], "shop": "Woocommerce"}}
+```
+
+`shop` ist die ID oder der Name aus `list-shops`. Ohne Angabe funktioniert der Aufruf nur bei genau einem aktiven Shop. Das Produkt verschwindet beim naechsten Sync, wenn im Shop "Produkte bei entfernter Shop-Zuordnung ausblenden" aktiv ist. Voraussetzung: OpenXE mit `GET /v1/onlineshops` und das API-Recht `list_onlineshops` (zusaetzlich zu den Rechten fuer `artikel_onlineshops`).
 
 ### Smart Filters
 

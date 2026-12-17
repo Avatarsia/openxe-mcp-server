@@ -42,6 +42,7 @@
 - Legacy `ShopimportController`: Recht `communicate_with_shop`; Shop = `shopexport` mit `api_account_id` = MCP-API-Account (LIMIT 1, kein Shop-ID-Parameter). Ohne Verknuepfung: 404 "Shop not found"
 - Fehler kommen teils als HTTP 200 + `{success:false}` (sendResponse-Bug) — Body pruefen. GETs via `getRaw`, weil `client.get` 404 auf Nicht-ID-Pfaden zu `[]` macht
 - push-article: `success:true` = Export lief; WooCommerce-Einzelergebnis wird von der API verworfen. Ohne `artikelexport` im Shop nur Lagerexport
+- Shop-Zuordnung (`shop-assignment-tools`): `list-shops`, `shop-remove-article`, `shop-add-article` ueber REST `/v1/onlineshops` + `/v1/artikel_onlineshops`, Shop frei waehlbar. Vor jedem Schreiben wird die Shop-Liste geladen (alter Server ohne Endpunkt blendet nicht aus -> Abbruch)
 - Bewusst nicht exponiert: auth (redundant zu status), articletoxentral (WooCommerce ohne ImportGetArticle), disconnect/reconnect, refund
 
 ## Wichtige Regeln
