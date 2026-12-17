@@ -59,6 +59,8 @@ Direkt unterhalb der `// Eigenschaftenwerte`-Routen einfuegen:
 
 ---
 
+> Dieser Patch enthaelt weder `/v1/onlineshops` noch das Ausblenden entfernter Produkte. `list-shops`, `shop-remove-article` und `shop-add-article` brauchen den OpenXE-Branch `feature/api-shop-zuordnung`.
+
 ## Schritt 3: Permissions in `www/pages/api.php` freischalten
 
 In `www/pages/api.php` im Permissions-Array (ca. Zeile 502, unter `'article_categories'`):

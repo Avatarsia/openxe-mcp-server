@@ -18,6 +18,7 @@
 9. [Dokumenten-Scanner (docscan)](#9-dokumenten-scanner)
 10. [Wiedervorlagen (wiedervorlagen)](#10-wiedervorlagen)
 11. [Nur als Include verfuegbar](#11-nur-als-include-verfuegbar)
+12. [Onlineshops und Shop-Zuordnung (onlineshops, artikel_onlineshops)](#12-onlineshops-und-shop-zuordnung)
 
 ---
 
@@ -879,6 +880,35 @@ Felder: `id`, `nummer`, `name_de`, `name_en`
 Lagerplatz-Include. Verwendet in: Lagerchargen (`lagerplatz`), Lager-MHD (`lagerplatz`).
 
 Felder: `id`, `lager` (bezeichnung), `kurzbezeichnung`, `autolagersperre`, `verbrauchslager`, `sperrlager`, `laenge`, `breite`, `hoehe`, `geloescht`
+
+---
+
+## 12. Onlineshops und Shop-Zuordnung
+
+Nur im OpenXE-Fork (Branches `feature/api-artikelbaum-onlineshops` und `feature/api-shop-zuordnung`).
+
+| Methode | Pfad | Recht |
+|---------|------|-------|
+| GET | `/v1/onlineshops` | `list_onlineshops` |
+| GET | `/v1/artikel_onlineshops` | `list_article_onlineshops` |
+| GET | `/v1/artikel_onlineshops/{id}` | `view_article_onlineshop` |
+| POST | `/v1/artikel_onlineshops` | `create_article_onlineshop` |
+| PUT | `/v1/artikel_onlineshops/{id}` | `edit_article_onlineshop` |
+| DELETE | `/v1/artikel_onlineshops/{id}` | `delete_article_onlineshop` |
+
+**`/v1/onlineshops`** liefert `id`, `bezeichnung`, `aktiv`, `modulename`, `ausblenden_aktiv`, `abgleich_aktiv`, `export_aktiv`. Keine Zugangsdaten; Filter und Sortierung werden ignoriert.
+
+**`/v1/artikel_onlineshops`** filtert nach `artikel`, `shop`, `aktiv`. Pflichtfelder beim Schreiben: `artikel`, `shop`. Der Artikel einer Zuordnung ist nicht aenderbar, Varianten werden mit der Nummer des Hauptartikels abgelehnt (400). Jeder Schreibzugriff liefert `shop_sync`:
+
+| `shop_sync` | Bedeutung |
+|-------------|-----------|
+| `hide_queued` | Produkt wird beim naechsten Sync ausgeblendet |
+| `hide_waiting` | vorgemerkt, aber der automatische Abgleich des Shops ist aus |
+| `hide_manual` | vorgemerkt, ein frueherer Versuch verlangt manuelle Pruefung im Shop |
+| `still_visible` | Zuordnung entfernt, der Shop blendet Produkte nicht aus |
+| `transfer_queued` | Produkt wird beim naechsten Export uebertragen |
+| `transfer_waiting` | vorgemerkt, aber der Artikelexport des Shops ist aus |
+| `unchanged` | keine Aenderung der Zuordnung |
 
 ---
 

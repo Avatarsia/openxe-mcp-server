@@ -43,6 +43,7 @@
 - Fehler kommen teils als HTTP 200 + `{success:false}` (sendResponse-Bug) — Body pruefen. GETs via `getRaw`, weil `client.get` 404 auf Nicht-ID-Pfaden zu `[]` macht
 - push-article: `success:true` = Export lief; WooCommerce-Einzelergebnis wird von der API verworfen. Ohne `artikelexport` im Shop nur Lagerexport
 - Shop-Zuordnung (`shop-assignment-tools`): `list-shops`, `shop-remove-article`, `shop-add-article` ueber REST `/v1/onlineshops` + `/v1/artikel_onlineshops`, Shop frei waehlbar. Vor jedem Schreiben wird die Shop-Liste geladen (alter Server ohne Endpunkt blendet nicht aus -> Abbruch)
+- `shop_sync` (Antwort jedes Schreibzugriffs auf `/v1/artikel_onlineshops`): `hide_queued`, `hide_waiting` (Abgleich aus), `hide_manual` (manuell pruefen), `still_visible`, `transfer_queued`, `transfer_waiting` (Artikelexport aus), `unchanged`. Nur `hide_queued`/`transfer_queued` wirken beim naechsten Sync
 - Bewusst nicht exponiert: auth (redundant zu status), articletoxentral (WooCommerce ohne ImportGetArticle), disconnect/reconnect, refund
 
 ## Wichtige Regeln
