@@ -255,13 +255,16 @@ export class OpenXEClient {
   /**
    * DELETE a REST v1 resource.
    */
-  async delete(path: string): Promise<void> {
+  /** OpenXE answers 200 with a body; 204 (without one) is accepted as well. */
+  async delete<T = unknown>(path: string): Promise<ApiResponse<T | undefined>> {
     return this.withSelfHealing(async (base) => {
       const url = this.buildUrl(base, path);
       const response = await this.authenticatedRequest("DELETE", url);
-      if (response.status !== 204) {
+      if (response.status !== 200 && response.status !== 204) {
         await this.handleErrorResponse(response);
       }
+      const text = response.status === 200 ? await response.text() : "";
+      return { data: text.trim() === "" ? undefined : (JSON.parse(text) as T) };
     });
   }
 

@@ -438,6 +438,7 @@ describe("Article Tools", () => {
       mockClient.get.mockResolvedValueOnce({
         data: { data: [{ id: 55, artikel: 313, shop: 1 }] },
       });
+      mockClient.delete.mockResolvedValueOnce({ data: { success: true, data: { id: 55, shop_sync: "hide_queued" } } });
       const removed = await handleArticleTool(
         "openxe-set-article-onlineshop",
         { artikel: 313, shop: 1, remove: true },
@@ -445,6 +446,7 @@ describe("Article Tools", () => {
       );
       expect(removed.isError).toBeUndefined();
       expect(mockClient.delete).toHaveBeenCalledWith("/v1/artikel_onlineshops/55");
+      expect(JSON.parse(removed.content[0].text)).toEqual({ success: true, removed_id: 55, shop_sync: "hide_queued" });
     });
   });
 });

@@ -25,6 +25,36 @@ describe("OpenXEClient", () => {
     client = new OpenXEClient(config, mockFetch as any);
   });
 
+  describe("REST v1 DELETE", () => {
+    const challenge = {
+      status: 401,
+      headers: new Map([["www-authenticate", 'Digest realm="Xentral-API", qop="auth", nonce="n", opaque="o"']]),
+    };
+
+    it("returns the body of a 200 response", async () => {
+      mockFetch.mockResolvedValueOnce(challenge).mockResolvedValueOnce({
+        status: 200,
+        headers: new Map(),
+        text: async () => '{"success":true,"data":{"id":55}}',
+      });
+      expect(await client.delete("/v1/artikel_onlineshops/55")).toEqual({ data: { success: true, data: { id: 55 } } });
+    });
+
+    it("accepts an empty 204 response", async () => {
+      mockFetch.mockResolvedValueOnce(challenge).mockResolvedValueOnce({ status: 204, headers: new Map(), text: async () => "" });
+      expect(await client.delete("/v1/artikel_onlineshops/55")).toEqual({ data: undefined });
+    });
+
+    it("throws on an error response", async () => {
+      mockFetch.mockResolvedValueOnce(challenge).mockResolvedValueOnce({
+        status: 400,
+        headers: new Map(),
+        text: async () => '{"error":{"code":7400,"http_code":400,"message":"Variante"}}',
+      });
+      await expect(client.delete("/v1/artikel_onlineshops/55")).rejects.toThrow("Variante");
+    });
+  });
+
   describe("REST v1 GET with Digest handshake", () => {
     it("handles 401 challenge then succeeds on retry", async () => {
       // First call: 401 with WWW-Authenticate

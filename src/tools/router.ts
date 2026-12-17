@@ -77,7 +77,7 @@ const ACTION_REGISTRY: ActionEntry[] = [
   { action: "set-article-shop-categories", label: "Mehrfach-Shopkategorien im Artikelbaum am Artikel setzen (artikel, kategorien [IDs/Namen], optional hauptkategorie, replace, autoCreate)", category: "stammdaten", handler: "article", toolName: "openxe-set-article-shop-categories" },
   { action: "remove-article-shop-category", label: "Shopkategorie-Zuordnung im Artikelbaum entfernen (id oder artikel+kategorie)", category: "stammdaten", handler: "article", toolName: "openxe-remove-article-shop-category" },
   { action: "list-article-onlineshops", label: "Onlineshop-Zuordnungen eines Artikels auflisten (Reiter Onlineshop; Filter: artikel, shop, aktiv)", category: "stammdaten", handler: "article", toolName: "openxe-list-article-onlineshops" },
-  { action: "set-article-onlineshop", label: "Artikel einem Onlineshop zuordnen/aktualisieren/entfernen (artikel, shop, aktiv, remove)", category: "stammdaten", handler: "article", toolName: "openxe-set-article-onlineshop" },
+  { action: "set-article-onlineshop", label: "Einzelfelder einer Onlineshop-Zuordnung setzen (artikel, shop, aktiv, remove). Aus dem Shop nehmen: shop-remove-article, hineinstellen: shop-add-article", category: "stammdaten", handler: "article", toolName: "openxe-set-article-onlineshop" },
   { action: "list-shipping", label: "Versandarten [+Smart Filter]", category: "stammdaten", handler: "read", toolName: "openxe-list-shipping-methods" },
   { action: "list-files", label: "Dateien/Anhaenge auflisten [+Smart Filter]", category: "stammdaten", handler: "read", toolName: "openxe-list-files" },
 

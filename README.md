@@ -197,7 +197,7 @@ Starte deinen KI-Assistenten und frage: *"Zeig mir alle Artikel"*. Wenn Daten ko
 {"action": "shop-remove-article", "params": {"nummern": ["100123", "100124"], "shop": "Woocommerce"}}
 ```
 
-`shop` ist die ID oder der Name aus `list-shops`. Ohne Angabe funktioniert der Aufruf nur bei genau einem aktiven Shop. Das Produkt verschwindet beim naechsten Sync, wenn im Shop "Produkte bei entfernter Shop-Zuordnung ausblenden" aktiv ist. Voraussetzung: OpenXE mit `GET /v1/onlineshops` und das API-Recht `list_onlineshops` (zusaetzlich zu den Rechten fuer `artikel_onlineshops`).
+`shop` ist die ID oder der Name aus `list-shops`. Ohne Angabe funktioniert der Aufruf nur bei genau einem aktiven Shop. Das Produkt verschwindet beim naechsten Sync, wenn im Shop "Produkte bei entfernter Shop-Zuordnung ausblenden" und der automatische Abgleich aktiv sind; sonst nennt der Status je Artikel den Grund. Voraussetzung: OpenXE mit `GET /v1/onlineshops` und das API-Recht `list_onlineshops` (zusaetzlich zu den Rechten fuer `artikel_onlineshops`).
 
 ### Smart Filters
 

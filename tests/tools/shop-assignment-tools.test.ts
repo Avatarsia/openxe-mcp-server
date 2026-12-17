@@ -138,7 +138,9 @@ describe("shop assignment tools", () => {
 
     it.each([
       ["still_visible", "Zuordnung entfernt, Produkt bleibt im Shop sichtbar"],
-      ["unchanged", "war schon entfernt"],
+      ["hide_waiting", "vorgemerkt, bleibt aber sichtbar: automatischer Abgleich des Shops ist aus"],
+      ["hide_manual", "Ausblenden frueher gescheitert, bleibt sichtbar: im Shop manuell pruefen"],
+      ["unchanged", "noch ueber eine andere Zuordnung im Shop, nichts ausgeblendet"],
       [undefined, "gespeichert, Ausblenden nicht bestaetigt"],
     ])("reports %s honestly", async (sync, status) => {
       rows[0].aktiv = 0;
@@ -163,6 +165,14 @@ describe("shop assignment tools", () => {
       expect(res.ergebnisse[0].status).toBe("wird beim naechsten Sync uebertragen");
     });
 
+    it("does not promise a transfer when the shop exports no articles", async () => {
+      rows = [];
+      post.mockResolvedValue({ data: { data: { shop_sync: "transfer_waiting" } } });
+      expect(parse(await run(ADD, { nummern: ["100123"], shop: 2 })).ergebnisse[0].status).toBe(
+        "zugeordnet, wird aber nicht uebertragen: Artikelexport des Shops ist aus"
+      );
+    });
+
     it("never activates a second row", async () => {
       rows = [0, 1].map((aktiv, i) => ({ id: 55 + i, artikel: 313, shop: 2, aktiv }));
       put.mockResolvedValue({ data: { data: { shop_sync: "unchanged" } } });
@@ -171,11 +181,11 @@ describe("shop assignment tools", () => {
       expect(res.ergebnisse[0].status).toBe("war schon zugeordnet");
     });
 
-    it("warns about articles that are inactive in OpenXE", async () => {
-      articles[0].inaktiv = "1";
+    it.each(["inaktiv", "gesperrt", "intern_gesperrt"])("warns about articles with the flag %s", async (flag) => {
+      articles[0][flag] = "1";
       rows = [];
       expect(parse(await run(ADD, { nummern: ["100123"], shop: 2 })).ergebnisse[0].hinweis).toBe(
-        "Artikel ist in OpenXE inaktiv und bleibt im Shop verborgen"
+        "Artikel ist in OpenXE inaktiv oder gesperrt und bleibt im Shop verborgen"
       );
     });
   });

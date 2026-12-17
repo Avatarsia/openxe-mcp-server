@@ -753,6 +753,7 @@ export const ARTICLE_TOOL_DEFINITIONS: ToolDefinition[] = [
     name: "openxe-set-article-onlineshop",
     description:
       "Artikel einem Onlineshop (Reiter 'Onlineshop') zuordnen, aktualisieren oder entfernen (POST/PUT/DELETE /v1/artikel_onlineshops). " +
+      "Um Artikel aus dem Shop zu nehmen oder hineinzustellen, openxe-shop-remove-article / openxe-shop-add-article nutzen. " +
       "Pflichtfelder: artikel (ID), shop (Shop-ID). Optional: aktiv (Default 1), autolagerlampe, ausartikel, subshop, id, remove=true. " +
       "Erfordert den OpenXE-API-Patch fuer /v1/artikel_onlineshops.",
     inputSchema: zodToJsonSchema(ArticleOnlineShopSetInput) as Record<string, unknown>,
@@ -1463,9 +1464,19 @@ export async function handleArticleTool(
               ],
             };
           }
-          await client.delete(`/v1/artikel_onlineshops/${rowId}`);
+          const removed = await client.delete<any>(`/v1/artikel_onlineshops/${rowId}`);
+          const shopSync = removed.data?.data?.shop_sync;
           return {
-            content: [{ type: "text", text: JSON.stringify({ success: true, removed_id: rowId }, null, 2) }],
+            content: [
+              {
+                type: "text",
+                text: JSON.stringify(
+                  { success: true, removed_id: rowId, ...(shopSync !== undefined ? { shop_sync: shopSync } : {}) },
+                  null,
+                  2
+                ),
+              },
+            ],
           };
         }
 

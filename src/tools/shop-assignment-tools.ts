@@ -86,7 +86,8 @@ export const SHOP_ASSIGNMENT_TOOL_DEFINITIONS: ToolDefinition[] = [
     name: "openxe-list-shops",
     description:
       "Onlineshops auflisten (GET /v1/onlineshops): id, bezeichnung, aktiv, modulename, ausblenden_aktiv " +
-      "(1 = Produkte verschwinden nach dem Entfernen aus dem Shop). Braucht API-Recht list_onlineshops.",
+      "(1 = Produkte verschwinden nach dem Entfernen aus dem Shop), abgleich_aktiv (0 = entfernte Produkte bleiben vorerst sichtbar), " +
+      "export_aktiv (0 = neue Zuordnungen werden nicht uebertragen). Braucht API-Recht list_onlineshops.",
     inputSchema: zodToJsonSchema(z.object({})) as Record<string, unknown>,
     annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
   },
@@ -173,12 +174,19 @@ function statusText(sync: string | undefined, aktiv: 0 | 1): string {
   switch (sync) {
     case "hide_queued":
       return "wird beim naechsten Sync ausgeblendet";
+    case "hide_waiting":
+      return "vorgemerkt, bleibt aber sichtbar: automatischer Abgleich des Shops ist aus";
+    case "hide_manual":
+      return "Ausblenden frueher gescheitert, bleibt sichtbar: im Shop manuell pruefen";
     case "still_visible":
       return "Zuordnung entfernt, Produkt bleibt im Shop sichtbar";
     case "transfer_queued":
       return "wird beim naechsten Sync uebertragen";
+    case "transfer_waiting":
+      return "zugeordnet, wird aber nicht uebertragen: Artikelexport des Shops ist aus";
     case "unchanged":
-      return aktiv === 1 ? "war schon zugeordnet" : "war schon entfernt";
+      // A removal is unchanged only while another assignment keeps the article in the shop.
+      return aktiv === 1 ? "war schon zugeordnet" : "noch ueber eine andere Zuordnung im Shop, nichts ausgeblendet";
     default:
       return aktiv === 1 ? "gespeichert, Uebertragung nicht bestaetigt" : "gespeichert, Ausblenden nicht bestaetigt";
   }
@@ -231,8 +239,8 @@ export async function handleShopAssignmentTool(
         name: article.name_de,
         ok: true,
         status: statusText(sync, aktiv),
-        ...(aktiv === 1 && Number(article.inaktiv) === 1
-          ? { hinweis: "Artikel ist in OpenXE inaktiv und bleibt im Shop verborgen" }
+        ...(aktiv === 1 && [article.inaktiv, article.gesperrt, article.intern_gesperrt].some((flag) => Number(flag) === 1)
+          ? { hinweis: "Artikel ist in OpenXE inaktiv oder gesperrt und bleibt im Shop verborgen" }
           : {}),
       });
     } catch (err) {
